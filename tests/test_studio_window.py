@@ -12,6 +12,7 @@ dialog, and keeps lp-deck's colours.
 import os
 import re
 import sys
+import time
 
 import pytest
 
@@ -48,6 +49,25 @@ def test_theme_keeps_lp_decks_colours():
     assert {k: mine.get(k) for k in deck} == deck
 
 
+def _wait_until_active(app, win, timeout):
+    """QTest.qWaitForWindowActive, without holding the GIL.
+
+    The QTest waits run the event loop with the GIL held. Loading the window
+    polishes its Images, which takes the pixmap cache lock, and that lock can
+    already be held by Qt's pixmap reader thread, waiting for the GIL to call
+    one of lp-studio's Python image providers. Neither side can move, and the
+    whole test run hangs (it did, whenever test_studio_controls.py ran first).
+    processEvents releases the GIL, so the reader can finish.
+    """
+    deadline = time.monotonic() + timeout
+    while not win.isActive():
+        if time.monotonic() > deadline:
+            return False
+        app.processEvents()
+        time.sleep(0.01)
+    return True
+
+
 @pytest.fixture(scope='module')
 def ui(tmp_path_factory):
     app = QGuiApplication.instance() or QGuiApplication([])
@@ -59,7 +79,7 @@ def ui(tmp_path_factory):
     engine = build_engine(c, settings_file=str(settings))
     win = engine.rootObjects()[0]
     win.requestActivate()
-    assert QTest.qWaitForWindowActive(win, 2000), 'shortcuts only fire in the active window'
+    assert _wait_until_active(app, win, 2.0), 'shortcuts only fire in the active window'
     app.processEvents()
     yield app, win, c, messages
     qInstallMessageHandler(None)
