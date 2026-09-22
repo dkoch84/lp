@@ -22,7 +22,7 @@ lp/            the kiosk
   shot.py        headless screenshots
 lpdeck/        lp-deck, the Qt desktop player
 lpstudio/      lp-studio, the Qt style editor
-static/        the web UI
+static/        the web UI (index.html, app.js, style.css, manifest.webmanifest, sw.js, icons/)
 deploy/        install script, service unit, deployment guide
 tests/
 ```

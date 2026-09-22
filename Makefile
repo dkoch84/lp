@@ -1,8 +1,8 @@
 PY := .venv/bin/python
 RUFF := .venv/bin/ruff
-SRC := lpcore lp lpdeck lpstudio main.py dev_spin.py gen_release_icon.py tests
+SRC := lpcore lp lpdeck lpstudio main.py dev_spin.py gen_release_icon.py gen_pwa_icons.py tests
 
-.PHONY: help check lint test fix run deck shot shot-kiosk gammaray studio studio-shot prerender video release-assets
+.PHONY: help check lint test fix run deck shot shot-kiosk gammaray studio studio-shot prerender video release-assets icons
 
 check: lint test          ## lint + tests (run before pushing)
 
@@ -43,6 +43,9 @@ video:                    ## render an album as the kiosk plays it: ALBUM="/musi
 
 release-assets:           ## build what the Release workflow ships, into dist/ (TAG=name)
 	$(PY) -m lp.release --tag $(TAG) --out dist
+
+icons:                    ## regenerate the PWA icons from the release disc art → static/icons/
+	$(PY) gen_pwa_icons.py
 
 gammaray:                 ## inspect a running lp-deck live (needs gammaray installed)
 	gammaray $(PY) -m lpdeck

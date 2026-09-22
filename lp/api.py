@@ -701,6 +701,12 @@ def create_app(player, library, static_dir, scrobbler=None, display=None,
 
     # --- Static files ---
 
+    # StaticFiles derives content-type from `mimetypes`, which doesn't know
+    # `.webmanifest` and would serve it as application/octet-stream (browsers
+    # may reject the PWA manifest). Register the conventional type first.
+    import mimetypes
+    mimetypes.add_type('application/manifest+json', '.webmanifest')
+
     if os.path.isdir(static_dir):
         app.mount("/", StaticFiles(directory=static_dir, html=True), name="static")
 

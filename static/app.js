@@ -896,3 +896,12 @@ loadVersion();
 statusInterval = setInterval(pollStatus, 3000);
 pollStatus();
 loadUpdate();
+
+// --- PWA service worker ---
+// Registered from the mount root so its scope is "/", letting it control
+// navigations and the shell. See static/sw.js — it never caches /api/*.
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('/sw.js').catch(() => {});
+  });
+}
