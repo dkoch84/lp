@@ -204,17 +204,17 @@ make deck
 
 The control UI is a PWA: on a phone it can be installed to the home screen and
 run in its own standalone window (own icon, no browser chrome). The manifest,
-service worker and icons ship with every release — no extra setup on the server.
+service worker and icons ship with every release; no extra setup on the server.
 
 **The catch: the install prompt needs a secure context.** Browsers only offer
 "Add to Home screen / Install app" over `https://` or `http://localhost`. Bare
-`http://<lan-ip>:<port>` — how lp is usually reached on the LAN — is **not** a
+`http://<lan-ip>:<port>` (how lp is usually reached on the LAN) is **not** a
 secure context, so Android Chrome will not offer to install it. The app still
 works fine over plain HTTP; you just don't get the install prompt or standalone
 window. To get them, reach the UI over HTTPS one of these ways:
 
 - **Reverse proxy with TLS.** Put nginx (or Caddy) in front of lp's port and
-  terminate TLS there — Let's Encrypt if the box has a public name, otherwise a
+  terminate TLS there: Let's Encrypt if the box has a public name, otherwise a
   self-signed cert you trust on the phone.
 - **Tailscale / tunnel.** Reach the box over a Tailscale MagicDNS name (or any
   tunnel) that serves HTTPS; that name is a secure context.
@@ -224,6 +224,8 @@ Install app**. On iOS, Safari → Share → **Add to Home Screen** (iOS has no
 install prompt but honours the manifest and apple-touch-icon).
 
 The service worker (`static/sw.js`) is tuned for freshness, not offline: it
-never caches `/api/*` (playback and status stay live) and picks up new releases
-on the next load. Regenerate the icons from the release disc art with
+never caches `/api/*` (playback and status stay live) and fetches the page and
+its assets from the server first, keeping a copy only for when the server is
+unreachable. The server sends static files with `Cache-Control: no-cache`, so
+the first load after an update already runs the new release. Regenerate the icons from the release disc art with
 `make icons` (they derive from `static/release-crucible-and-ruin.png`).

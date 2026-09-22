@@ -5,14 +5,16 @@
 //   - /api/* is NEVER handled here. app.js polls /api/status and playback is
 //     live; caching any of it would freeze the UI. This is the one rule that
 //     must not break.
-//   - navigations are network-first, falling back to the cached shell offline.
-//   - static shell assets are stale-while-revalidate: served from cache
-//     instantly, refreshed in the background, so a new release is picked up
-//     within one extra load without a version bump here.
+//   - everything else same-origin (the page and its assets) is network-first,
+//     and the cache is only the offline fallback. Serving assets from cache
+//     first would pair a new release's index.html with the previous release's
+//     app.js on the first load after an update. The server sends
+//     `Cache-Control: no-cache`, so each request is an ETag revalidation:
+//     a 304 when nothing changed, the new file straight after a release.
 //
-// Bump CACHE only on changes to THIS file's logic; content changes are picked
-// up automatically by stale-while-revalidate.
-const CACHE = 'lp-shell-v1';
+// Bump CACHE only on changes to THIS file's logic; content changes need no
+// bump, since every successful fetch refreshes the cached copy.
+const CACHE = 'lp-shell-v2';
 
 const SHELL = [
   '/',
@@ -51,36 +53,29 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(request.url);
 
-  // Never touch /api/* — status polling, playback, previews and screenshots
+  // Never touch /api/*: status polling, playback, previews and screenshots
   // must stay live. Let the browser talk to the server directly.
   if (url.origin === self.location.origin && url.pathname.startsWith('/api/')) {
     return;
   }
 
-  // Navigations: network-first, fall back to the cached shell when offline.
-  if (request.mode === 'navigate') {
-    event.respondWith(
-      fetch(request).catch(() =>
-        caches.match(request).then((hit) => hit || caches.match('/index.html'))
-      )
-    );
-    return;
-  }
-
-  // Same-origin static assets: stale-while-revalidate.
+  // Same-origin page and assets: network-first, cache as the offline fallback.
+  // Offline, a navigation to a URL never cached (/?artist=X) gets the shell.
   if (url.origin === self.location.origin) {
     event.respondWith(
-      caches.open(CACHE).then((cache) =>
-        cache.match(request).then((cached) => {
-          const network = fetch(request)
-            .then((res) => {
-              if (res && res.ok) cache.put(request, res.clone());
-              return res;
-            })
-            .catch(() => cached);
-          return cached || network;
+      fetch(request)
+        .then((res) => {
+          if (res && res.ok) {
+            const copy = res.clone();
+            event.waitUntil(caches.open(CACHE).then((cache) => cache.put(request, copy)));
+          }
+          return res;
         })
-      )
+        .catch(() => caches.match(request).then((hit) => {
+          if (hit) return hit;
+          if (request.mode === 'navigate') return caches.match('/index.html');
+          return Response.error();
+        }))
     );
     return;
   }

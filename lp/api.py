@@ -1,3 +1,4 @@
+import mimetypes
 import os
 import threading
 
@@ -10,6 +11,28 @@ from lpcore.vinyl.settings import VinylSettings
 from lpcore.vinyl.catalog import LABEL_TEXT_MODES, LABEL_TEXT_FONTS, DECOR_EMOJI
 from lp.queue import AlbumQueue
 from lp.looks import Looks
+
+# StaticFiles derives content-type from `mimetypes`, which doesn't know
+# `.webmanifest` and would serve it as application/octet-stream (browsers
+# may reject the PWA manifest). Register the conventional type.
+mimetypes.add_type('application/manifest+json', '.webmanifest')
+
+
+class _RevalidatedStaticFiles(StaticFiles):
+    """StaticFiles that makes the browser revalidate on every use.
+
+    Without Cache-Control the browser caches heuristically off Last-Modified
+    (about 10% of the file's age), and a release extracted from `git archive`
+    carries its commit's mtimes, so after an update the UI could run the
+    previous release's app.js against the new index.html for hours or days.
+    `no-cache` keeps the cached copy but asks first; the ETag makes that a
+    304 when nothing changed, which is nothing on the LAN.
+    """
+
+    def file_response(self, *args, **kwargs):
+        response = super().file_response(*args, **kwargs)
+        response.headers['Cache-Control'] = 'no-cache'
+        return response
 
 
 class PlayRequest(BaseModel):
@@ -701,13 +724,7 @@ def create_app(player, library, static_dir, scrobbler=None, display=None,
 
     # --- Static files ---
 
-    # StaticFiles derives content-type from `mimetypes`, which doesn't know
-    # `.webmanifest` and would serve it as application/octet-stream (browsers
-    # may reject the PWA manifest). Register the conventional type first.
-    import mimetypes
-    mimetypes.add_type('application/manifest+json', '.webmanifest')
-
     if os.path.isdir(static_dir):
-        app.mount("/", StaticFiles(directory=static_dir, html=True), name="static")
+        app.mount("/", _RevalidatedStaticFiles(directory=static_dir, html=True), name="static")
 
     return app

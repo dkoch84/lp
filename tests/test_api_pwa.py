@@ -1,6 +1,6 @@
 """Tests for the PWA surface served out of static/.
 
-The point: an installable PWA needs three things reachable and well-typed —
+The point: an installable PWA needs three things reachable and well-typed:
 a linked manifest with the right content-type and icons, a registered service
 worker, and the icon PNGs the manifest names. StaticFiles derives content-type
 from `mimetypes`, which doesn't know `.webmanifest`; create_app registers it,
@@ -8,7 +8,8 @@ and these pin that down so a MIME regression can't quietly break install.
 
 The app is mounted over the REAL static/ dir (not a tmp fixture): these assets
 are committed and ship via git archive, so testing the real files is the point.
-No headless browser — installability itself is a manual Lighthouse check.
+No headless browser here: tests/test_web_pwa.py drives the service worker
+in Chrome, and installability itself is a manual Lighthouse check.
 
     .venv/bin/python -m pytest tests/test_api_pwa.py
 """
@@ -45,7 +46,7 @@ def client():
 def test_manifest_is_served_with_the_right_content_type(client):
     r = client.get("/manifest.webmanifest")
     assert r.status_code == 200
-    # Not application/octet-stream — browsers may reject the manifest otherwise.
+    # Not application/octet-stream: browsers may reject the manifest otherwise.
     assert r.headers["content-type"].startswith("application/manifest+json")
 
 
@@ -118,3 +119,16 @@ def test_service_worker_precaches_key_shell_assets(client):
     body = client.get("/sw.js").text
     for asset in ("/index.html", "/style.css", "/app.js", "/manifest.webmanifest"):
         assert asset in body, f"sw.js should precache {asset}"
+
+
+def test_static_files_are_revalidated_on_every_use(client):
+    """Without Cache-Control the browser caches static files heuristically off
+    Last-Modified, so after an update it can keep running the old app.js."""
+    for path in ("/", "/app.js", "/style.css", "/sw.js", "/manifest.webmanifest"):
+        r = client.get(path)
+        assert r.headers.get("cache-control") == "no-cache", path
+        # The 304 a revalidation gets must say the same, or the browser keeps
+        # whatever caching policy it last had.
+        again = client.get(path, headers={"If-None-Match": r.headers["etag"]})
+        assert again.status_code == 304, path
+        assert again.headers.get("cache-control") == "no-cache", path

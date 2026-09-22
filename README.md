@@ -43,7 +43,7 @@ Where vinyl styles are made. Move a slider, watch the record change. Teal-marble
 
 ## The web UI
 
-Your phone is the remote. Browse the library, tap an album, it plays. Install it to your home screen as an app — see [PWA install](deploy/DEPLOYMENT.md#6-installing-the-web-ui-as-an-app-pwa).
+Your phone is the remote. Browse the library, tap an album, it plays. Install it to your home screen as an app: see [PWA install](deploy/DEPLOYMENT.md#6-installing-the-web-ui-as-an-app-pwa).
 
 <img src="screenshots/web-home.png" width="260" alt="Library">
 

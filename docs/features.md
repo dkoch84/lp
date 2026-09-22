@@ -19,7 +19,7 @@
 - The vinyl page: style, label, label text, effects, grooves, brightness and colours, for every album or just the one playing. Star styles to show only those.
 - The release name at the top shows what you have and installs new releases.
 - Take a screenshot of the kiosk screen.
-- **Install as an app**: the web UI is a PWA — add it to your home screen for a standalone window with no browser chrome. See [Installing the web UI as an app](../deploy/DEPLOYMENT.md#6-installing-the-web-ui-as-an-app-pwa) for the HTTPS requirement and install steps.
+- **Install as an app**: the web UI is a PWA; add it to your home screen for a standalone window with no browser chrome. See [Installing the web UI as an app](../deploy/DEPLOYMENT.md#6-installing-the-web-ui-as-an-app-pwa) for the HTTPS requirement and install steps.
 
 ## Scrobbling
 
