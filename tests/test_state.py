@@ -5,7 +5,9 @@ Standalone (no pytest needed):
 or under pytest if installed:
     .venv/bin/python -m pytest tests/test_state.py
 """
+import atexit
 import os
+import shutil
 import sys
 import tempfile
 
@@ -14,8 +16,14 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from lp.state import UserState, RECENT_ALBUMS_LIMIT
 
 
+# One folder for the whole module, removed at exit. Under pytest it lands in
+# .test-tmp/ (see conftest.py); run standalone it is the system temp dir.
+_TMP = tempfile.mkdtemp(prefix='lp-state-')
+atexit.register(shutil.rmtree, _TMP, True)
+
+
 def _state():
-    d = tempfile.mkdtemp(prefix='lp-state-')
+    d = tempfile.mkdtemp(dir=_TMP)
     return UserState(os.path.join(d, 'state.json'))
 
 

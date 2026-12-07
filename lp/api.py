@@ -8,7 +8,7 @@ from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel
 
 from lpcore.vinyl.settings import VinylSettings
-from lpcore.vinyl.catalog import LABEL_TEXT_MODES, LABEL_TEXT_FONTS, DECOR_EMOJI
+from lpcore.vinyl.catalog import LABEL_TEXT_MODES, DECOR_EMOJI
 from lp.queue import AlbumQueue
 from lp.looks import Looks
 
@@ -100,6 +100,20 @@ class GridRequest(BaseModel):
 
 class QueueRequest(BaseModel):
     path: str
+    next: bool = False        # first in line ("Play next") rather than last
+
+
+class FavoriteMoveRequest(BaseModel):
+    artist: str
+    folder: str
+    before_artist: str | None = None    # move before this album; none = last
+    before_folder: str | None = None
+
+
+class QueueMoveRequest(BaseModel):
+    src: int
+    dst: int
+    path: str                 # the album the UI saw at src; see AlbumQueue.move
 
 
 class UpdateInstallRequest(BaseModel):
@@ -159,7 +173,6 @@ def create_app(player, library, static_dir, scrobbler=None, display=None,
                 "name": a.name,
                 "album_count": len(a.albums),
                 "covers": _artist_covers(a),
-                "favorite": state.is_favorite(a.name) if state else False,
                 "last_played": state.get_last_played(a.name) if state else None,
             }
             for a in library.get_artists()
@@ -212,14 +225,58 @@ def create_app(player, library, static_dir, scrobbler=None, display=None,
         state.set_grid_covers(name, sel)
         return {"name": name, "covers": sel}
 
-    @app.post("/api/artists/{name}/favorite")
-    def set_favorite(name: str, req: FavoriteRequest):
+    def _album_or_404(artist_name, folder):
+        artist = library.get_artist(artist_name)
+        album = artist and next(
+            (al for al in artist.albums if al.folder_name == folder), None)
+        if not album:
+            raise HTTPException(404, "Album not found")
+        return album
+
+    @app.post("/api/albums/{artist}/{folder}/favorite")
+    def set_album_favorite(artist: str, folder: str, req: FavoriteRequest):
         if not state:
             raise HTTPException(503, "state not available")
-        if not library.get_artist(name):
-            raise HTTPException(404, "Artist not found")
-        state.set_favorite(name, req.favorite)
-        return {"name": name, "favorite": req.favorite}
+        _album_or_404(artist, folder)
+        state.set_album_favorite(artist, folder, req.favorite)
+        return {"artist": artist, "folder": folder, "favorite": req.favorite}
+
+    @app.get("/api/favorites")
+    def list_favorite_albums():
+        """The favorited albums in your order (see /api/favorites/move). Albums
+        no longer in the library are skipped but stay starred, so they come
+        back with the files (a drive that was not mounted, a folder being
+        retagged)."""
+        if not state:
+            return []
+        out = []
+        for entry in state.get_favorite_albums():
+            artist = library.get_artist(entry['artist'])
+            album = artist and next(
+                (al for al in artist.albums
+                 if al.folder_name == entry['folder']), None)
+            if not album:
+                continue
+            out.append({
+                "artist": entry['artist'],
+                "folder": album.folder_name,
+                "name": album.display_name,
+                "year": album.year,
+                "has_cover": album.cover_path is not None,
+                "favorite": True,
+            })
+        return out
+
+    @app.post("/api/favorites/move")
+    def move_favorite_album(req: FavoriteMoveRequest):
+        """Drag to reorder the Favorites view: put an album before another."""
+        if not state:
+            raise HTTPException(503, "state not available")
+        before = ((req.before_artist, req.before_folder)
+                  if req.before_artist is not None else None)
+        if not state.move_album_favorite(req.artist, req.folder, before):
+            raise HTTPException(404, "Not a favorite")
+        return {"moved": True}
 
     @app.get("/api/artists/{name}/albums")
     def artist_albums(name: str):
@@ -233,6 +290,8 @@ def create_app(player, library, static_dir, scrobbler=None, display=None,
                 "year": a.year,
                 "track_count": a.track_count,
                 "has_cover": a.cover_path is not None,
+                "favorite": (state.is_album_favorite(name, a.folder_name)
+                             if state else False),
             }
             for a in artist.albums
         ]
@@ -340,10 +399,18 @@ def create_app(player, library, static_dir, scrobbler=None, display=None,
     @app.post("/api/queue")
     def add_to_queue(req: QueueRequest):
         try:
-            result = queue.add(req.path)
+            result = queue.add(req.path, front=req.next)
         except ValueError as e:
             raise HTTPException(400, str(e)) from e
         return {"status": result, "queue": queue.items()}
+
+    @app.post("/api/queue/move")
+    def move_in_queue(req: QueueMoveRequest):
+        """Drag to reorder. 409 when the queue changed under the drag (the UI
+        re-reads it and the user can try again)."""
+        if not queue.move(req.src, req.dst, req.path):
+            raise HTTPException(409, "The queue changed; nothing moved")
+        return {"queue": queue.items()}
 
     @app.delete("/api/queue/{index}")
     def remove_from_queue(index: int):
@@ -583,16 +650,8 @@ def create_app(player, library, static_dir, scrobbler=None, display=None,
 
     @app.get("/api/settings/label-text/options")
     def get_label_text_options():
-        fonts = LABEL_TEXT_FONTS
-        try:
-            import pygame.font as _pf
-            _pf.init()
-            avail = [f for f in LABEL_TEXT_FONTS if _pf.match_font(f)]
-            if avail:
-                fonts = avail
-        except Exception:
-            pass
-        return {"modes": LABEL_TEXT_MODES, "fonts": fonts,
+        from lpcore.vinyl.render import available_label_fonts
+        return {"modes": LABEL_TEXT_MODES, "fonts": available_label_fonts(),
                 "decors": ['none', 'random'] + list(DECOR_EMOJI),
                 **_label_text_state()}
 

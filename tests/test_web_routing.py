@@ -33,7 +33,9 @@ playwright_api = pytest.importorskip(
 
 from lp.api import create_app
 
-ARTISTS = ["Pallbearer", "Sunn O)))"]
+# The fillers (no albums) sort before Pallbearer, so the grid is long enough to
+# scroll and Pallbearer sits well down it: what the scroll memory tests need.
+ARTISTS = ["Pallbearer", "Sunn O)))"] + [f"Filler {i:02d}" for i in range(40)]
 ALBUM_PATHS = {
     ("Pallbearer", "Forgotten Days"): "/music/Pallbearer/Forgotten Days",
     ("Pallbearer", "Heartless"): "/music/Pallbearer/Heartless",
@@ -434,3 +436,58 @@ def test_forward_does_not_reopen_a_revoked_screenshot(page):
     page.go_forward()
     page.wait_for_timeout(400)
     assert not _share_open(page)
+
+
+# --- the artist grid remembers where you were ------------------------------
+
+def _scroll(page):
+    return page.evaluate("document.querySelector('#content').scrollTop")
+
+
+def _scroll_to_artist(page, name="Pallbearer"):
+    page.locator(".artist-tile", has_text=name).first.scroll_into_view_if_needed()
+    page.wait_for_timeout(200)
+    return _scroll(page)
+
+
+def test_back_from_an_artist_keeps_the_grid_scroll(page):
+    _open(page)
+    before = _scroll_to_artist(page)
+    assert before > 200, "the grid should scroll for this test to mean anything"
+    _open_artist(page)
+    assert _scroll(page) == 0, "an artist's albums start at the top"
+    page.go_back()
+    page.wait_for_timeout(400)
+    assert _artists_visible(page)
+    assert abs(_scroll(page) - before) <= 1
+
+
+def test_header_back_also_keeps_the_grid_scroll(page):
+    _open(page)
+    before = _scroll_to_artist(page)
+    _open_artist(page)
+    page.locator("#back-btn").click()
+    page.wait_for_timeout(400)
+    assert abs(_scroll(page) - before) <= 1
+
+
+def test_back_from_an_artist_keeps_the_search(page):
+    _open(page)
+    page.fill("#search", "pall")
+    page.wait_for_timeout(200)
+    _open_artist(page)
+    page.go_back()
+    page.wait_for_timeout(400)
+    assert page.input_value("#search") == "pall"
+    assert page.locator(".artist-tile").count() == 1
+
+
+def test_a_reload_of_the_grid_starts_at_the_top(page):
+    _open(page)
+    _scroll_to_artist(page)
+    _open_artist(page)
+    page.go_back()
+    page.wait_for_timeout(400)
+    page.reload(wait_until="networkidle")
+    page.wait_for_timeout(300)
+    assert _scroll(page) == 0

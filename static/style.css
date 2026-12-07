@@ -158,8 +158,19 @@ main {
   cursor: pointer;
 }
 
-#sort:focus {
+#sort:focus, #per-row:focus {
   border-color: #555;
+}
+
+#per-row {
+  padding: 10px 8px;
+  background: #222;
+  border: 1px solid #333;
+  border-radius: 6px;
+  color: #eee;
+  font-size: 0.95rem;
+  outline: none;
+  cursor: pointer;
 }
 
 #album-controls {
@@ -221,6 +232,12 @@ main {
   grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
   gap: 16px;
   padding: 16px 20px;
+}
+
+/* Tiles per row, when set (app.js: one value for narrow screens, one for wide). */
+body.per-row-fixed .tile-grid {
+  grid-template-columns: repeat(var(--per-row), minmax(0, 1fr));
+  gap: 12px;
 }
 
 /* Recently played shelf — sits above the artist list */
@@ -843,3 +860,72 @@ main {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* The Favorites view with nothing starred yet. */
+.grid-empty {
+  grid-column: 1 / -1;
+  color: #888;
+  text-align: center;
+  padding: 2rem 1rem;
+}
+
+/* Drag handle on each queued album: reorder by dragging it. */
+#queue-sheet-list .queue-handle {
+  width: 32px;
+  height: 36px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #888;
+  font-size: 1.3rem;
+  cursor: grab;
+  touch-action: none;      /* the drag, not the sheet's scroll, gets the finger */
+  flex-shrink: 0;
+}
+
+#queue-sheet-list li { position: relative; }
+
+#queue-sheet-list li.dragging {
+  z-index: 5;
+  background: #262626;
+  border-radius: 6px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.6);
+}
+
+#queue-sheet-list li.dragging .queue-handle {
+  cursor: grabbing;
+  color: #eee;
+}
+
+/* Favorites view: the grip that drags a tile into a new place. */
+.fav-drag {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  width: 32px;
+  height: 32px;
+  border: none;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.55);
+  color: #ccc;
+  font-size: 1.2rem;
+  line-height: 1;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: grab;
+  touch-action: none;      /* the finger drags the tile, not the page */
+}
+
+/* Lifted while dragging: a solid card, so its title never lies over the
+   covers it passes. */
+.album-tile.dragging {
+  z-index: 5;
+  background: #1d1d1d;
+  outline: 6px solid #1d1d1d;
+  box-shadow: 0 12px 32px 6px rgba(0, 0, 0, 0.7);
+  border-radius: 6px;
+}
+
+.album-tile.dragging .fav-drag { cursor: grabbing; color: #fff; }

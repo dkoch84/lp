@@ -9,7 +9,7 @@ RECENT_ALBUMS_LIMIT = 8
 
 
 class UserState:
-    """Persists per-user library state: favorited artists, favorited vinyl
+    """Persists per-user library state: favorited albums, favorited vinyl
     styles, last-played times, and the most recently played albums.
 
     Stored as JSON; safe to read/write from multiple threads.
@@ -18,7 +18,11 @@ class UserState:
     def __init__(self, path):
         self.path = path
         self._lock = threading.Lock()
+        # Favorited artists: replaced by favorite albums and no longer shown,
+        # but still loaded and saved so the list in the file is left as it was.
         self.favorites = set()
+        # Favorited albums as {"artist", "folder", "ts"}, oldest first.
+        self.favorite_albums = []
         self.vinyl_favorites = set()  # favorited vinyl style ids (color/fractal)
         self.last_played = {}
         self.grid_covers = {}  # artist -> ordered list of album folder names
@@ -34,6 +38,12 @@ class UserState:
             with open(self.path) as f:
                 data = json.load(f)
             self.favorites = set(data.get('favorites', []))
+            self.favorite_albums = [
+                {'artist': e['artist'], 'folder': e['folder'],
+                 'ts': float(e.get('ts', 0))}
+                for e in data.get('favorite_albums', [])
+                if e.get('artist') and e.get('folder')
+            ]
             self.vinyl_favorites = set(data.get('vinyl_favorites', []))
             self.last_played = {
                 k: float(v) for k, v in data.get('last_played', {}).items()
@@ -56,6 +66,7 @@ class UserState:
             with open(tmp, 'w') as f:
                 json.dump({
                     'favorites': sorted(self.favorites),
+                    'favorite_albums': self.favorite_albums,
                     'vinyl_favorites': sorted(self.vinyl_favorites),
                     'last_played': self.last_played,
                     'grid_covers': self.grid_covers,
@@ -65,17 +76,57 @@ class UserState:
         except Exception as e:
             print(f"Failed to save user state: {e}")
 
-    def is_favorite(self, artist):
+    def is_album_favorite(self, artist, folder):
         with self._lock:
-            return artist in self.favorites
+            return any(e['artist'] == artist and e['folder'] == folder
+                       for e in self.favorite_albums)
 
-    def set_favorite(self, artist, value):
+    def set_album_favorite(self, artist, folder, value):
+        """Star or unstar an album. Starring one already starred keeps its
+        original date; unstarring one that is not starred changes nothing."""
         with self._lock:
-            if value:
-                self.favorites.add(artist)
+            here = [e for e in self.favorite_albums
+                    if e['artist'] == artist and e['folder'] == folder]
+            if value and not here:
+                self.favorite_albums.append(
+                    {'artist': artist, 'folder': folder, 'ts': time.time()})
+            elif not value and here:
+                self.favorite_albums = [e for e in self.favorite_albums
+                                        if e not in here]
             else:
-                self.favorites.discard(artist)
+                return
             self._save_locked()
+
+    def move_album_favorite(self, artist, folder, before=None):
+        """Reorder by hand: put the album just before ``before`` (an
+        ``(artist, folder)`` pair), or last when ``before`` is None. Keyed by
+        album rather than position, so favorites hidden from the list (their
+        files missing) do not throw the positions off. Returns False when the
+        album, or ``before``, is not a favorite."""
+        with self._lock:
+            key = lambda e: (e['artist'], e['folder'])
+            moving = next((e for e in self.favorite_albums
+                           if key(e) == (artist, folder)), None)
+            if moving is None:
+                return False
+            rest = [e for e in self.favorite_albums if e is not moving]
+            if before is None:
+                rest.append(moving)
+            else:
+                at = next((i for i, e in enumerate(rest)
+                           if key(e) == tuple(before)), None)
+                if at is None:
+                    return False
+                rest.insert(at, moving)
+            self.favorite_albums = rest
+            self._save_locked()
+            return True
+
+    def get_favorite_albums(self):
+        """Copy of the favorited albums, in their order: as starred (new ones
+        last) until rearranged by hand."""
+        with self._lock:
+            return [dict(e) for e in self.favorite_albums]
 
     def get_vinyl_favorites(self):
         """Sorted list of favorited vinyl style ids."""

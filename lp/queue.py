@@ -52,10 +52,11 @@ class AlbumQueue:
         items = self.items()
         return {'count': len(items), 'next': items[0] if items else None}
 
-    def add(self, path):
+    def add(self, path, front=False):
         """Queue an album, or start it right away when nothing is playing.
-        Returns 'queued' or 'playing'. Raises ValueError for an unknown
-        album or a full queue."""
+        ``front`` puts it first in line ("Play next") instead of last ("Add to
+        queue"). Returns 'queued' or 'playing'. Raises ValueError for an
+        unknown album or a full queue."""
         album = self.library.get_album_by_path(path)
         if album is None:
             raise ValueError('album path not in library')
@@ -65,8 +66,11 @@ class AlbumQueue:
         with self._lock:
             if len(self._paths) >= QUEUE_LIMIT:
                 raise ValueError(f'queue is full ({QUEUE_LIMIT} albums)')
-            self._paths.append(path)
-        log.info('queued %s', album.display_name)
+            if front:
+                self._paths.insert(0, path)
+            else:
+                self._paths.append(path)
+        log.info('queued %s%s', album.display_name, ' first' if front else '')
         return 'queued'
 
     def remove(self, index):
@@ -74,6 +78,19 @@ class AlbumQueue:
             if not 0 <= index < len(self._paths):
                 return False
             del self._paths[index]
+            return True
+
+    def move(self, src, dst, path):
+        """Move the album at ``src`` to ``dst`` (both indexes into the queue as
+        it is now). ``path`` is the album the caller saw at ``src``: if the
+        queue moved on meanwhile (an album ended and the front was popped), the
+        move is refused rather than shuffling the wrong record. Returns True
+        when it moved."""
+        with self._lock:
+            n = len(self._paths)
+            if not (0 <= src < n and 0 <= dst < n) or self._paths[src] != path:
+                return False
+            self._paths.insert(dst, self._paths.pop(src))
             return True
 
     def clear(self):

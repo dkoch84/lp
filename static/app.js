@@ -1,5 +1,7 @@
 const $ = (sel) => document.querySelector(sel);
 
+const content = $('#content');   // <main>: the one thing that scrolls
+
 const artistGrid = $('#artist-grid');
 const recentSection = $('#recent-section');
 const recentGrid = $('#recent-grid');
@@ -20,6 +22,7 @@ const shareBtn = $('#share-btn');
 const artistControls = $('#artist-controls');
 const searchInput = $('#search');
 const sortSelect = $('#sort');
+const perRowSelect = $('#per-row');
 const albumControls = $('#album-controls');
 const albumSortBtn = $('#album-sort');
 const albumGridSelectBtn = $('#album-grid-select');
@@ -34,6 +37,7 @@ let currentArtist = null;
 let statusInterval = null;
 let allArtists = [];
 let recentAlbums = [];
+let favoriteAlbums = [];     // /api/favorites: the Favorites view
 let currentAlbums = [];
 let currentSort = localStorage.getItem('lp.artistSort') || 'alpha';
 sortSelect.value = currentSort;
@@ -115,14 +119,46 @@ document.addEventListener('keydown', (e) => {
   }
 });
 
+// --- Tiles per row ---
+//
+// One setting for every tile grid (artists, an artist's albums, Favorites,
+// Recently played), remembered per device. It keeps two values: one for
+// narrow screens (a phone held upright) and one for wide ones (sideways, a
+// tablet, a desktop). The picker shows and sets the value for the screen you
+// are on, and turning the phone switches between them. Auto is the original
+// layout: as many 320px tiles as fit.
+
+const NARROW = window.matchMedia('(max-width: 699px)');
+
+function perRowKey() {
+  return NARROW.matches ? 'lp.perRow.narrow' : 'lp.perRow.wide';
+}
+
+function applyPerRow() {
+  const v = localStorage.getItem(perRowKey()) || 'auto';
+  perRowSelect.value = v;
+  perRowSelect.title = `Tiles per row on ${NARROW.matches ? 'narrow' : 'wide'} screens`;
+  document.documentElement.style.setProperty('--per-row', v === 'auto' ? '' : v);
+  document.body.classList.toggle('per-row-fixed', v !== 'auto');
+}
+
+perRowSelect.addEventListener('change', () => {
+  localStorage.setItem(perRowKey(), perRowSelect.value);
+  applyPerRow();
+});
+NARROW.addEventListener('change', applyPerRow);
+applyPerRow();
+
 // --- Search ---
 
 searchInput.addEventListener('input', renderArtists);
 
-sortSelect.addEventListener('change', () => {
+sortSelect.addEventListener('change', async () => {
   currentSort = sortSelect.value;
   localStorage.setItem('lp.artistSort', currentSort);
+  if (currentSort === 'favorites') await loadFavorites();
   renderArtists();
+  content.scrollTop = 0;
 });
 
 // --- Artist grid ---
@@ -137,11 +173,6 @@ function sortArtists(artists) {
       if (lb !== la) return lb - la;
       return byName(a, b);
     });
-  } else if (currentSort === 'favorites') {
-    arr.sort((a, b) => {
-      if (!!b.favorite !== !!a.favorite) return b.favorite - a.favorite;
-      return byName(a, b);
-    });
   } else {
     arr.sort(byName);
   }
@@ -154,7 +185,8 @@ function renderRecent() {
   // Only meaningful on the top-level artist view with no active search —
   // a filtered/album view shouldn't carry the recent shelf.
   const searching = searchInput.value.trim() !== '';
-  if (currentArtist !== null || searching || recentAlbums.length === 0) {
+  if (currentArtist !== null || searching || recentAlbums.length === 0 ||
+      currentSort === 'favorites') {
     recentSection.classList.add('hidden');
     recentGrid.innerHTML = '';
     return;
@@ -206,6 +238,8 @@ async function loadRecent() {
 }
 
 function renderArtists() {
+  if (currentSort === 'favorites') return renderFavorites();
+  searchInput.placeholder = 'Search artists...';
   const q = searchInput.value.toLowerCase();
   const filtered = allArtists.filter(a => a.name.toLowerCase().includes(q));
   const sorted = sortArtists(filtered);
@@ -230,54 +264,303 @@ function renderArtists() {
       collageHtml = `<div class="artist-collage ${cls}">${imgs}</div>`;
     }
 
-    const favClass = a.favorite ? 'fav-btn is-fav' : 'fav-btn';
-    const favSymbol = a.favorite ? '★' : '☆';
     tile.innerHTML = `
       ${collageHtml}
-      <button class="${favClass}" aria-label="Favorite" aria-pressed="${a.favorite}">${favSymbol}</button>
       <div class="artist-name">${esc(a.name)}</div>
       <div class="artist-count">${a.album_count} album${a.album_count !== 1 ? 's' : ''}</div>
     `;
     tile.addEventListener('click', () => goToArtist(a.name));
-    tile.querySelector('.fav-btn').addEventListener('click', (e) => {
-      e.stopPropagation();
-      toggleFavorite(a);
-    });
     artistGrid.appendChild(tile);
   }
 }
 
-async function toggleFavorite(artist) {
-  const next = !artist.favorite;
-  try {
-    await api(`/api/artists/${encodeURIComponent(artist.name)}/favorite`, {
-      method: 'POST',
-      headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({favorite: next}),
-    });
-    artist.favorite = next;
-    renderArtists();
-  } catch (e) {
-    console.error('Favorite toggle failed', e);
+// --- Dragging to reorder (the Favorites grid and the Up next list) ---
+//
+// The dragged item follows the finger; the others slide out of its way (a
+// FLIP animation: measure, move in the DOM, animate from the old spot); on
+// release it settles into its slot. Listeners live on the window, not the
+// grip, because moving an element through the DOM drops pointer capture.
+
+const SLIDE_MS = 160;
+
+function slideReorder(container, dragged, mutate) {
+  const others = [...container.children].filter(el => el !== dragged);
+  const was = new Map(others.map(el => [el, el.getBoundingClientRect()]));
+  mutate();
+  for (const el of others) {
+    el.style.transition = 'none';
+    el.style.transform = '';
+  }
+  for (const el of others) {
+    const a = was.get(el), b = el.getBoundingClientRect();
+    const dx = a.left - b.left, dy = a.top - b.top;
+    if (!dx && !dy) continue;
+    el.style.transform = `translate(${dx}px, ${dy}px)`;
+    el.getBoundingClientRect();                       // commit the start point
+    el.style.transition = `transform ${SLIDE_MS}ms ease`;
+    el.style.transform = '';
   }
 }
 
-async function showArtists() {
+// Where an element sits in the layout, ignoring any slide in progress: hit
+// tests use this so a tile still gliding aside cannot flip back under the finger.
+function layoutBox(el) {
+  const p = el.offsetParent || document.body;
+  const pr = p.getBoundingClientRect();
+  // offsetTop/Left ignore the scroll of the boxes between el and its offset
+  // parent (here <main>, which scrolls under a non-positioned body): undo it.
+  let sx = 0, sy = 0;
+  for (let a = el.parentElement; a && a !== p; a = a.parentElement) {
+    sx += a.scrollLeft;
+    sy += a.scrollTop;
+  }
+  const left = pr.left + p.clientLeft + el.offsetLeft - p.scrollLeft - sx;
+  const top = pr.top + p.clientTop + el.offsetTop - p.scrollTop - sy;
+  return {left, top, width: el.offsetWidth, height: el.offsetHeight,
+          right: left + el.offsetWidth, bottom: top + el.offsetHeight};
+}
+
+function startDrag({item, event, scroller, place, drop, cancel}) {
+  const id = event.pointerId;
+  const r0 = item.getBoundingClientRect();
+  const grab = {x: event.clientX - r0.left, y: event.clientY - r0.top};
+  const startNext = item.nextElementSibling;
+  let last = {x: event.clientX, y: event.clientY};
+  let raf = 0;
+  item.classList.add('dragging');
+  item.style.transition = 'none';
+
+  // Keep the item under the finger wherever its slot is now.
+  const follow = () => {
+    item.style.transform = '';
+    const slot = item.getBoundingClientRect();
+    item.style.transform =
+      `translate(${last.x - grab.x - slot.left}px, ${last.y - grab.y - slot.top}px)`;
+  };
+  const reposition = () => { place(last.x, last.y); follow(); };
+
+  // Hold near an edge of the scrolling area and it scrolls.
+  const edgeScroll = () => {
+    if (scroller) {
+      const box = scroller.getBoundingClientRect();
+      const zone = 70;
+      let dy = 0;
+      if (last.y < box.top + zone) dy = -Math.ceil((box.top + zone - last.y) / 4);
+      else if (last.y > box.bottom - zone) dy = Math.ceil((last.y - (box.bottom - zone)) / 4);
+      if (dy) {
+        scroller.scrollTop += dy;
+        reposition();
+      }
+    }
+    raf = requestAnimationFrame(edgeScroll);
+  };
+  raf = requestAnimationFrame(edgeScroll);
+
+  const onMove = (ev) => {
+    if (ev.pointerId !== id) return;
+    last = {x: ev.clientX, y: ev.clientY};
+    reposition();
+  };
+  const finish = (ev) => {
+    if (ev.pointerId !== id) return;
+    cancelAnimationFrame(raf);
+    window.removeEventListener('pointermove', onMove);
+    window.removeEventListener('pointerup', finish);
+    window.removeEventListener('pointercancel', finish);
+    item.classList.remove('dragging');
+    item.style.transition = `transform ${SLIDE_MS}ms ease`;
+    item.style.transform = '';                        // settle into the slot
+    setTimeout(() => { item.style.transition = ''; }, SLIDE_MS);
+    if (ev.type === 'pointercancel') cancel();
+    else drop(item.nextElementSibling !== startNext);
+  };
+  window.addEventListener('pointermove', onMove);
+  window.addEventListener('pointerup', finish);
+  window.addEventListener('pointercancel', finish);
+}
+
+// --- Favorite albums: rearranging by hand ---
+//
+// Each favorite tile has a grip (top left). Dragging it moves the tile to the
+// slot nearest the finger, in reading order; letting go saves one move, keyed
+// by album ("put this before that one"), so a hidden favorite never shifts
+// positions. Arrow keys on the grip move it one place.
+
+async function saveFavoriteMove(tile) {
+  const next = tile.nextElementSibling;
+  const body = {artist: tile.dataset.artist, folder: tile.dataset.folder};
+  if (next && next.dataset.artist !== undefined) {
+    body.before_artist = next.dataset.artist;
+    body.before_folder = next.dataset.folder;
+  }
+  try {
+    await api('/api/favorites/move', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(body),
+    });
+  } catch {
+    // unstarred elsewhere meanwhile: show what is really there
+    await loadFavorites();
+    renderFavorites();
+    return;
+  }
+  // The grid already shows the new order; just bring the list in step, so
+  // nothing is redrawn and no cover flickers.
+  const order = [...artistGrid.querySelectorAll('.album-tile')]
+    .map(t => t.dataset.artist + '\u0000' + t.dataset.folder);
+  favoriteAlbums.sort((a, b) => order.indexOf(a.artist + '\u0000' + a.folder) -
+                                order.indexOf(b.artist + '\u0000' + b.folder));
+}
+
+function placeTileNear(tile, x, y) {
+  const others = [...artistGrid.querySelectorAll('.album-tile')].filter(t => t !== tile);
+  let best = null, bestDist = Infinity;
+  for (const t of others) {
+    const b = layoutBox(t);
+    const d = Math.hypot(x - (b.left + b.width / 2), y - (b.top + b.height / 2));
+    if (d < bestDist) { best = t; bestDist = d; }
+  }
+  if (!best) return;
+  const b = layoutBox(best);
+  const sameRow = y >= b.top && y <= b.bottom;
+  const before = sameRow ? x < b.left + b.width / 2 : y < b.top + b.height / 2;
+  const target = before ? best : best.nextElementSibling;
+  if (target !== tile && tile.nextElementSibling !== target) {
+    slideReorder(artistGrid, tile, () => artistGrid.insertBefore(tile, target));
+  }
+}
+
+function attachFavoriteDrag(tile, grip) {
+  grip.addEventListener('click', (e) => e.stopPropagation());   // not a play tap
+  grip.addEventListener('keydown', async (e) => {
+    const tiles = [...artistGrid.querySelectorAll('.album-tile')];
+    const i = tiles.indexOf(tile);
+    let target;
+    if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') target = tiles[i - 1];
+    else if (e.key === 'ArrowDown' || e.key === 'ArrowRight') target = tiles[i + 2] || null;
+    else return;
+    e.preventDefault();
+    if (target === undefined || (target === null && i === tiles.length - 1)) return;
+    slideReorder(artistGrid, tile, () => artistGrid.insertBefore(tile, target));
+    grip.focus();
+    await saveFavoriteMove(tile);
+  });
+
+  grip.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    startDrag({
+      item: tile, event: e, scroller: content,
+      place: (x, y) => placeTileNear(tile, x, y),
+      drop: (moved) => { if (moved) saveFavoriteMove(tile); },
+      cancel: async () => { await loadFavorites(); renderFavorites(); },
+    });
+  });
+}
+
+// --- Favorite albums ---
+//
+// Albums, not artists, carry the star. The sort menu's Favorites shows them in
+// place of the artist grid: tap a cover to play, the caption for the tracks,
+// the star to unfavorite. The search box filters them by album or artist.
+
+function favButton(album, onChange) {
+  const btn = document.createElement('button');
+  btn.className = album.favorite ? 'fav-btn is-fav' : 'fav-btn';
+  btn.setAttribute('aria-label', album.favorite ? 'Unfavorite album' : 'Favorite album');
+  btn.setAttribute('aria-pressed', String(!!album.favorite));
+  btn.textContent = album.favorite ? '★' : '☆';
+  btn.addEventListener('click', async (e) => {
+    e.stopPropagation();
+    const next = !album.favorite;
+    try {
+      await api(`/api/albums/${encodeURIComponent(album.artist)}/${encodeURIComponent(album.folder)}/favorite`, {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({favorite: next}),
+      });
+      album.favorite = next;
+      onChange();
+    } catch (err) {
+      console.error('Favorite toggle failed', err);
+    }
+  });
+  return btn;
+}
+
+async function loadFavorites() {
+  try {
+    favoriteAlbums = await api('/api/favorites');
+  } catch {
+    favoriteAlbums = [];
+  }
+}
+
+function renderFavorites() {
+  renderRecent();
+  searchInput.placeholder = 'Search favorites...';
+  const q = searchInput.value.toLowerCase();
+  const shown = favoriteAlbums.filter(a =>
+    a.name.toLowerCase().includes(q) || a.artist.toLowerCase().includes(q));
+
+  artistGrid.innerHTML = '';
+  if (favoriteAlbums.length === 0) {
+    artistGrid.innerHTML = '<p class="grid-empty">No favorite albums yet. Star one from an artist\'s albums.</p>';
+    return;
+  }
+  for (const a of shown) {
+    const tile = document.createElement('div');
+    tile.className = 'album-tile';
+    tile.innerHTML = `
+      ${a.has_cover
+        ? `<img class="album-cover" src="${coverUrl(a.artist, a.folder, 'thumb')}" alt="" loading="lazy">`
+        : `<div class="album-cover-placeholder">&#9835;</div>`
+      }
+      <div class="album-caption">
+        <div class="album-title">${esc(a.name)}</div>
+        <div class="album-year">${esc(a.artist)}</div>
+      </div>
+    `;
+    tile.appendChild(favButton(a, async () => {
+      // Unstarred here: it leaves the view.
+      await loadFavorites();
+      renderFavorites();
+    }));
+    tile.dataset.artist = a.artist;
+    tile.dataset.folder = a.folder;
+    const grip = document.createElement('button');
+    grip.className = 'fav-drag';
+    grip.setAttribute('aria-label', `Move ${a.name}: drag, or arrow keys`);
+    grip.innerHTML = '&#8801;';
+    tile.appendChild(grip);
+    attachFavoriteDrag(tile, grip);
+    tile.addEventListener('click', () => playAlbum(a.artist, a.folder));
+    attachCaptionPicker(tile, () => goToTracks(a.artist, a.folder));
+    artistGrid.appendChild(tile);
+  }
+}
+
+async function showArtists(back = {}) {
   currentArtist = null;
   gridMode = false;
   albumGrid.classList.add('hidden');
   albumControls.classList.add('hidden');
   artistGrid.classList.remove('hidden');
   artistControls.classList.remove('hidden');
-  searchInput.value = '';
+  searchInput.value = back.search || '';
   backBtn.classList.add('hidden');
   headerTitle.textContent = '';
   headerTitle.classList.add('hidden');
   brand.classList.remove('hidden');
 
-  allArtists = await api('/api/artists');
+  const [artists] = await Promise.all([api('/api/artists'), loadFavorites()]);
+  allArtists = artists;
   artistsLoaded = true;
   renderArtists();
+  // Tiles are square (aspect-ratio), so the grid has its full height before
+  // any cover loads and the old offset lands on the same artists.
+  content.scrollTop = back.scroll || 0;
   loadRecent();
 }
 
@@ -295,6 +578,7 @@ async function showAlbums(artistName) {
   headerTitle.textContent = artistName;
   headerTitle.classList.remove('hidden');
   brand.classList.add('hidden');
+  content.scrollTop = 0;   // an artist's albums start at the top, not where the grid was
 
   currentAlbums = await api(`/api/artists/${encodeURIComponent(artistName)}/albums`);
   renderAlbums();
@@ -350,6 +634,8 @@ function renderAlbums() {
       }
       // Albums with no cover art can't appear in the collage — not selectable.
     } else {
+      a.artist = currentArtist;
+      tile.appendChild(favButton(a, renderAlbums));
       tile.addEventListener('click', () => playAlbum(currentArtist, a.folder));
       attachCaptionPicker(tile, () => goToTracks(currentArtist, a.folder));
     }
@@ -411,11 +697,11 @@ async function playAlbum(artistName, folder, start = 0) {
   if (playing && !(sameAlbum && start > 0)) {
     // Picking a track of the album already on is a seek, not a takeover.
     const choice = await confirmPlay(albumNameFor(artistName, folder), start === 0);
-    if (choice === 'next') {
+    if (choice === 'next' || choice === 'end') {
       await api('/api/queue', {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({path: info.path}),
+        body: JSON.stringify({path: info.path, next: choice === 'next'}),
       });
       pollStatus();
       return;
@@ -525,7 +811,11 @@ function confirmPlay(albumName, canQueue) {
   const onNow = lastStatus ? [lastStatus.artist, lastStatus.album].filter(Boolean).join(' \u00b7 ') : '';
   playSheetTitle.innerHTML =
     `<strong>${esc(onNow)}</strong> is on. Play <strong>${esc(albumName)}</strong>?`;
+  // "Play next" jumps the line; "Add to queue" goes to the back of it, which
+  // only differs from "Play next" when something is already lined up.
+  const queued = lastStatus && lastStatus.queue ? lastStatus.queue.count : 0;
   $('#play-sheet-next').classList.toggle('hidden', !canQueue);
+  $('#play-sheet-end').classList.toggle('hidden', !canQueue || queued === 0);
   playSheet.classList.remove('hidden');
   return new Promise((resolve) => { playSheetResolve = resolve; });
 }
@@ -539,6 +829,7 @@ function settlePlaySheet(choice) {
 
 $('#play-sheet-now').addEventListener('click', () => settlePlaySheet('now'));
 $('#play-sheet-next').addEventListener('click', () => settlePlaySheet('next'));
+$('#play-sheet-end').addEventListener('click', () => settlePlaySheet('end'));
 $('#play-sheet-cancel').addEventListener('click', () => settlePlaySheet('cancel'));
 $('#play-sheet-backdrop').addEventListener('click', () => settlePlaySheet('cancel'));
 
@@ -568,7 +859,10 @@ async function renderQueueSheet() {
   }
   items.forEach((a, i) => {
     const li = document.createElement('li');
-    li.innerHTML = `<span class="track-sheet-no">${i + 1}</span>` +
+    li.innerHTML =
+      `<span class="queue-handle" role="button" tabindex="0" ` +
+        `aria-label="Move ${esc(a.name)}: drag, or arrow keys">&#8801;</span>` +
+      `<span class="track-sheet-no">${i + 1}</span>` +
       `<span class="queue-name">${esc(a.name)} <span class="queue-artist">${esc(a.artist)}</span></span>` +
       `<button class="queue-remove" aria-label="Remove from queue">&times;</button>`;
     li.querySelector('.queue-remove').addEventListener('click', async () => {
@@ -580,9 +874,65 @@ async function renderQueueSheet() {
       await renderQueueSheet();
       pollStatus();
     });
+    attachQueueDrag(li, li.querySelector('.queue-handle'), items, i);
     queueSheetList.appendChild(li);
   });
   queueSheet.classList.remove('hidden');
+}
+
+// Drag a row by its handle to reorder the queue (see startDrag); letting go
+// sends one move. Arrow keys on the handle
+// move it one place. The server refuses a move if the queue changed under you
+// (an album ended), and either way the sheet re-reads the queue afterwards.
+async function moveQueued(items, from, to) {
+  if (to === from || to < 0 || to >= items.length) return;
+  try {
+    await api('/api/queue/move', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({src: items[from].index, dst: items[to].index,
+                            path: items[from].path}),
+    });
+  } catch {
+    // 409: the queue moved on. The re-render shows what is there now.
+  }
+  await renderQueueSheet();
+  pollStatus();
+}
+
+function attachQueueDrag(li, handle, items, from) {
+  handle.addEventListener('keydown', async (e) => {
+    const step = e.key === 'ArrowUp' ? -1 : e.key === 'ArrowDown' ? 1 : 0;
+    if (!step) return;
+    e.preventDefault();
+    await moveQueued(items, from, from + step);
+    const moved = queueSheetList.querySelectorAll('.queue-handle')[from + step];
+    if (moved) moved.focus();
+  });
+
+  handle.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    startDrag({
+      item: li, event: e, scroller: queueSheetList,
+      place: (x, y) => {
+        const rows = [...queueSheetList.children].filter(r => r !== li);
+        const before = rows.find(r => {
+          const box = layoutBox(r);
+          return y < box.top + box.height / 2;
+        }) || null;
+        if (li.nextElementSibling !== before) {
+          slideReorder(queueSheetList, li, () => queueSheetList.insertBefore(li, before));
+        }
+      },
+      // Let the row settle before the sheet is re-read and redrawn.
+      drop: (moved) => {
+        if (!moved) return;
+        const to = [...queueSheetList.children].indexOf(li);
+        setTimeout(() => moveQueued(items, from, to), SLIDE_MS);
+      },
+      cancel: () => renderQueueSheet(),
+    });
+  });
 }
 
 function closeQueueSheet() {
@@ -837,7 +1187,7 @@ async function applyRoute(state) {
       }
     }
   } else if (currentArtist !== null || !artistsLoaded) {
-    await showArtists();
+    await showArtists(state.grid);
   }
 
   if (state.tracks) {
@@ -853,7 +1203,17 @@ async function applyRoute(state) {
   else hideShareModal();
 }
 
+// Leaving the artist grid for a new entry: write where you were into the
+// grid's own history entry, so walking back to it puts you there again. Kept
+// in history.state, not the URL, like `share`: a reload starts at the top.
+function rememberArtistGrid() {
+  if (currentArtist !== null || !artistsLoaded) return;
+  const grid = {scroll: content.scrollTop, search: searchInput.value};
+  history.replaceState({...currentState(), grid}, '', location.href);
+}
+
 function navigate(state, {replace = false} = {}) {
+  if (!replace) rememberArtistGrid();
   const url = routeUrl(state);
   if (replace) history.replaceState(state, '', url);
   else history.pushState(state, '', url);

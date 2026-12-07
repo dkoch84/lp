@@ -2,15 +2,26 @@ PY := .venv/bin/python
 RUFF := .venv/bin/ruff
 SRC := lpcore lp lpdeck lpstudio main.py dev_spin.py gen_release_icon.py gen_pwa_icons.py tests
 
-.PHONY: help check lint test fix run deck shot shot-kiosk gammaray studio studio-shot prerender video release-assets icons
+.PHONY: help check lint test test-kiosk test-deck test-studio fix run deck shot shot-kiosk gammaray studio studio-shot prerender video release-assets icons
 
 check: lint test          ## lint + tests (run before pushing)
 
 lint:                     ## ruff (rules + rationale live in ruff.toml)
 	$(RUFF) check $(SRC)
 
-test:                     ## run the test suite (headless)
-	$(PY) -m pytest tests/ -q
+# One target per app, so a slow or broken lp-deck test never holds up the
+# kiosk. tests/conftest.py tags each test file by what it imports; the kiosk
+# group is lp plus the shared lpcore. Test scratch files go to .test-tmp/.
+test: test-kiosk test-deck test-studio  ## run every app's tests (headless)
+
+test-kiosk:               ## tests for the kiosk (lp) and shared lpcore
+	$(PY) -m pytest tests/ -q -m "not deck and not studio"
+
+test-deck:                ## tests for lp-deck
+	$(PY) -m pytest tests/ -q -m deck
+
+test-studio:              ## tests for lp-studio
+	$(PY) -m pytest tests/ -q -m studio
 
 fix:                      ## auto-fix what ruff can
 	$(RUFF) check --fix $(SRC)

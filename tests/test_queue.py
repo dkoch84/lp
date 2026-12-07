@@ -165,3 +165,67 @@ def test_queue_endpoints(player):
     client.post('/api/queue', json={'path': ALBUMS[1].path})
     client.post('/api/stop')
     assert client.get('/api/queue').json() == []
+
+
+# --- play next, add to the end, and drag to reorder ------------------------
+
+def _names(q):
+    return [i['name'] for i in q.items()]
+
+
+def test_play_next_goes_first_in_line(player):
+    q = AlbumQueue(player, _Library())
+    q.add(ALBUMS[0].path)                         # now playing
+    q.add(ALBUMS[1].path)
+    q.add(ALBUMS[2].path, front=True)
+    assert _names(q) == ['Dopesmoker', 'Heartless']
+    player.end_album()
+    assert player.calls[-1] == ALBUMS[2].path
+
+
+def test_play_next_with_nothing_playing_just_plays(player):
+    q = AlbumQueue(player, _Library())
+    assert q.add(ALBUMS[1].path, front=True) == 'playing'
+    assert player.calls == [ALBUMS[1].path]
+
+
+def test_move_reorders_both_ways(player):
+    q = AlbumQueue(player, _Library())
+    q.add(ALBUMS[0].path)
+    for a in (ALBUMS[0], ALBUMS[1], ALBUMS[2]):
+        q.add(a.path)
+    assert _names(q) == ['Forgotten Days', 'Heartless', 'Dopesmoker']
+    assert q.move(2, 0, ALBUMS[2].path) is True
+    assert _names(q) == ['Dopesmoker', 'Forgotten Days', 'Heartless']
+    assert q.move(0, 2, ALBUMS[2].path) is True
+    assert _names(q) == ['Forgotten Days', 'Heartless', 'Dopesmoker']
+    assert q.move(1, 1, ALBUMS[1].path) is True    # dropped where it was
+    assert _names(q) == ['Forgotten Days', 'Heartless', 'Dopesmoker']
+
+
+def test_move_refuses_when_the_queue_moved_on(player):
+    """The UI saw Heartless at 1; the record ended and the front was popped,
+    so 1 is now Dopesmoker. Moving 'whatever is at 1' would move the wrong one."""
+    q = AlbumQueue(player, _Library())
+    q.add(ALBUMS[0].path)
+    q.add(ALBUMS[0].path)
+    q.add(ALBUMS[1].path)
+    q.add(ALBUMS[2].path)
+    player.end_album()
+    assert q.move(1, 0, ALBUMS[1].path) is False
+    assert _names(q) == ['Heartless', 'Dopesmoker']
+    assert q.move(0, 5, ALBUMS[1].path) is False    # out of range
+    assert q.move(-1, 0, ALBUMS[1].path) is False
+
+
+def test_queue_move_and_play_next_endpoints(player):
+    client = TestClient(create_app(player, _Library(), '/nonexistent'))
+    client.post('/api/queue', json={'path': ALBUMS[0].path})       # plays
+    client.post('/api/queue', json={'path': ALBUMS[1].path})
+    r = client.post('/api/queue', json={'path': ALBUMS[2].path, 'next': True})
+    assert [a['name'] for a in r.json()['queue']] == ['Dopesmoker', 'Heartless']
+    r = client.post('/api/queue/move', json={'src': 1, 'dst': 0, 'path': ALBUMS[1].path})
+    assert r.status_code == 200
+    assert [a['name'] for a in r.json()['queue']] == ['Heartless', 'Dopesmoker']
+    r = client.post('/api/queue/move', json={'src': 1, 'dst': 0, 'path': ALBUMS[1].path})
+    assert r.status_code == 409

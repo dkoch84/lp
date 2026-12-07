@@ -27,3 +27,5 @@ _shot_art.png
 .pytest_cache/
 # lp-studio local template saves (user-generated; not shared yet)
 lpstudio/templates/
+# test scratch files (tests/conftest.py points TMPDIR here, never /tmp)
+.test-tmp/

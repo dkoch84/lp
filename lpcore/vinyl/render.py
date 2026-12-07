@@ -20,6 +20,18 @@ from lpcore.vinyl.fractals import (
     _pick_vinyl_style, _render_mandelbrot_surface, _render_munafo_surface, _render_nebula_surface)
 
 
+def available_label_fonts():
+    """The label-text fonts this machine can actually draw, in catalog order.
+    Falls back to the whole catalog when none resolve, so a picker is never empty."""
+    from lpcore.vinyl.catalog import LABEL_TEXT_FONTS
+    try:
+        pygame.font.init()
+        avail = [f for f in LABEL_TEXT_FONTS if pygame.font.match_font(f)]
+    except Exception:
+        avail = []
+    return avail or list(LABEL_TEXT_FONTS)
+
+
 def _resolve_color(val, fallback):
     """'auto'/None → fallback accent; '#rrggbb' → rgb tuple."""
     if isinstance(val, str) and val.startswith('#') and len(val) == 7:

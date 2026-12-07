@@ -65,7 +65,19 @@ def deck(tmp_path):
     controller = qmlapp.Controller(con, player, artists, qmlapp.QueueModel(player))
     controller.db_path = db_path
     yield app, controller, con, artists
+    # The real app keeps one Controller for its whole life; a test drops it.
+    # Let its scan thread and queued watch batches finish first, and keep the
+    # object alive to the end of the run: otherwise Qt can still deliver a
+    # queued signal or singleShot to the deleted controller (a segfault inside
+    # processEvents, in whichever test happens to run next).
+    _wait(app, lambda: _idle(controller) and not controller._watch_queue, timeout=30)
+    controller._watch_timer.stop()
+    controller._ticker.stop()
+    _KEEP.append((controller, artists, player))
     con.close()
+
+
+_KEEP = []      # controllers from finished tests; see the deck fixture
 
 
 def _idle(controller):
