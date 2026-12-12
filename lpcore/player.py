@@ -481,6 +481,14 @@ class PlayerBackend:
     def _apply_output_device(self, player):
         if player is None or not self._output_device:
             return
+        # A device that has gone away (a USB adapter unplugged) is left alone:
+        # the player stays on the system default rather than on nothing, and
+        # the choice is kept for when the device comes back.
+        available = [d for d, _ in self.output_devices()]
+        if available and self._output_device not in available:
+            log.info("audio device %s is not connected; using the default",
+                     self._output_device)
+            return
         try:
             player.audio_output_device_set(None, self._output_device)
         except Exception as e:

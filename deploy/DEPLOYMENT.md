@@ -164,7 +164,16 @@ systemctl --user enable --now pipewire pipewire-pulse wireplumber
 # set  audio_output: pulse  in config.yml (the installer does this when it finds pipewire)
 ```
 
-Volume: `wpctl set-volume @DEFAULT_AUDIO_SINK@ 100%`. Confirm lp connected:
+Volume: `wpctl set-volume @DEFAULT_AUDIO_SINK@ 100%`. WirePlumber starts an
+output it has not seen before at 40%, which over optical or HDMI just makes the
+amp quieter; the kiosk install drops `deploy/wireplumber-full-volume.lua` (0.4)
+or `.conf` (0.5+) into `~/.config/wireplumber/` so new outputs start at 100%.
+
+Outputs: with more than one (HDMI plus a USB optical adapter, say), the web UI's
+speaker button switches between them while a record plays. Its Outputs list
+hides the ones you never use; `audio_labels` in config.yml names them.
+
+Confirm lp connected:
 the log line `play_album: ... aout=pulse` (not `alsa`).
 
 On a headless kiosk the user's pipewire socket exists at boot only when

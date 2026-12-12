@@ -953,6 +953,7 @@ document.addEventListener('keydown', (e) => {
   if (!playSheet.classList.contains('hidden')) settlePlaySheet('cancel');
   if (!queueSheet.classList.contains('hidden')) closeQueueSheet();
   if (!releaseSheet.classList.contains('hidden')) closeReleaseSheet();
+  if (!audioSheet.classList.contains('hidden')) closeAudioSheet();
 });
 
 // --- Stop ---
@@ -1137,6 +1138,108 @@ updateIdle.addEventListener('click', () => updateAction('/api/update/install', {
 updateNow.addEventListener('click', () => updateAction('/api/update/install', {when: 'now'}));
 updateCancel.addEventListener('click', () => updateAction('/api/update/install', {when: 'cancel'}));
 
+// --- Audio output ---
+// The speaker button opens a sheet of the outputs the kiosk can play to (HDMI,
+// optical, ...). The top half switches between the ones that are on, right
+// away and mid-song; the Outputs list below turns them on and off. The kiosk
+// remembers both. The button shows whenever there is more than one output
+// connected, even with only one on, so a switched-off one can come back.
+
+const audioBtn = $('#audio-btn');
+const audioSheet = $('#audio-sheet');
+const audioSheetList = $('#audio-sheet-list');
+const audioSheetNote = $('#audio-sheet-note');
+const audioSheetError = $('#audio-sheet-error');
+const audioOutputs = $('#audio-outputs');
+
+function audioError(msg) {
+  audioSheetError.textContent = msg || '';
+  audioSheetError.classList.toggle('hidden', !msg);
+}
+
+function renderAudio(a) {
+  const outputs = a ? a.outputs : [];
+  audioBtn.classList.toggle('hidden', outputs.length < 2);
+
+  audioSheetList.innerHTML = '';
+  for (const o of outputs.filter(o => o.enabled)) {
+    const b = document.createElement('button');
+    b.textContent = o.label;
+    b.dataset.device = o.id;
+    b.classList.toggle('active', o.id === a.device);
+    b.addEventListener('click', () => chooseAudio(o.id));
+    audioSheetList.appendChild(b);
+  }
+  audioSheetNote.textContent = a && !a.connected
+    ? 'The output you picked is not connected; playing through the default.' : '';
+  audioSheetNote.classList.toggle('hidden', !(a && !a.connected));
+
+  audioOutputs.innerHTML = '';
+  const on = outputs.filter(o => o.enabled).length;
+  for (const o of outputs) {
+    const li = document.createElement('li');
+    const name = document.createElement('span');
+    name.className = 'audio-output-name';
+    name.textContent = o.label;
+    const sw = document.createElement('button');
+    sw.className = 'audio-switch';
+    sw.setAttribute('role', 'switch');
+    sw.setAttribute('aria-checked', o.enabled ? 'true' : 'false');
+    sw.setAttribute('aria-label', o.label);
+    sw.dataset.device = o.id;
+    // The output playing, and the last one on, cannot be switched off.
+    const locked = o.enabled && (o.id === a.device || on <= 1);
+    sw.disabled = locked;
+    if (locked) {
+      sw.title = o.id === a.device ? 'Playing: switch to another output first'
+                                   : 'At least one output stays on';
+    }
+    sw.addEventListener('click', () => enableAudio(o.id, !o.enabled));
+    li.append(name, sw);
+    audioOutputs.appendChild(li);
+  }
+}
+
+async function loadAudio() {
+  try {
+    renderAudio(await api('/api/settings/audio'));
+  } catch {
+    renderAudio(null);
+  }
+}
+
+async function audioPost(path, body) {
+  audioError('');
+  const res = await fetch(path, {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify(body),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    audioError(data.detail || `Could not change the output (${res.status})`);
+    return loadAudio();
+  }
+  renderAudio(data);
+}
+
+const chooseAudio = (device) => audioPost('/api/settings/audio', {device});
+const enableAudio = (id, enabled) => audioPost('/api/settings/audio/outputs', {id, enabled});
+
+function openAudioSheet() {
+  audioError('');
+  audioSheet.classList.remove('hidden');
+  loadAudio();   // a USB output may have come or gone since the page loaded
+}
+
+function closeAudioSheet() {
+  audioSheet.classList.add('hidden');
+}
+
+audioBtn.addEventListener('click', openAudioSheet);
+$('#audio-sheet-close').addEventListener('click', closeAudioSheet);
+$('#audio-sheet-backdrop').addEventListener('click', closeAudioSheet);
+
 // --- Routing ---
 //
 // The UI is a single page, so without this the back button leaves the site
@@ -1256,6 +1359,7 @@ loadVersion();
 statusInterval = setInterval(pollStatus, 3000);
 pollStatus();
 loadUpdate();
+loadAudio();
 
 // --- PWA service worker ---
 // Registered from the mount root so its scope is "/", letting it control

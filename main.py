@@ -88,6 +88,10 @@ def main():
     scrobbler = Scrobbler(player, lastfm_config)
     state_path = data_file('.lp_state.json')
     state = UserState(state_path)
+    # The audio output picked in the web UI; one that is unplugged right now
+    # is skipped by the player until it is back.
+    if state.get_audio_device():
+        player.set_output_device(state.get_audio_device())
     # Shared vinyl display config: the web API mutates it, the display reads it.
     # Looks keeps it in step with the saved global look and the playing
     # album's own look, and persists every edit.
@@ -100,13 +104,15 @@ def main():
 
     if args.no_display:
         app = create_app(player, library, static_dir, scrobbler, state=state,
-                         settings=settings, updates=updates, looks=looks)
+                         settings=settings, updates=updates, looks=looks,
+                         audio_labels=config.get('audio_labels'))
         uvicorn.run(app, host=host, port=port, log_level="info")
     else:
         from lp.display import Display
         display = Display(config, player, port, settings=settings)
         app = create_app(player, library, static_dir, scrobbler, display, state,
-                         settings=settings, updates=updates, looks=looks)
+                         settings=settings, updates=updates, looks=looks,
+                         audio_labels=config.get('audio_labels'))
         api_thread = threading.Thread(
             target=uvicorn.run,
             args=(app,),

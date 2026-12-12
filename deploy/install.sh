@@ -108,6 +108,22 @@ else
     systemctl --user daemon-reload
     systemctl --user enable lp >/dev/null
     echo "installed $UNITS/lp.service"
+
+    # New outputs (a USB optical adapter) start at full volume, not 40%: the
+    # amp or TV on the other end does the volume. Takes effect when
+    # wireplumber next starts.
+    if have wireplumber; then
+        if wireplumber --version 2>/dev/null | grep -q 'libwireplumber 0\.4'; then
+            WP="$HOME/.config/wireplumber/main.lua.d"
+            mkdir -p "$WP"
+            cp "$CURRENT/deploy/wireplumber-full-volume.lua" "$WP/41-lp-full-volume.lua"
+        else
+            WP="$HOME/.config/wireplumber/wireplumber.conf.d"
+            mkdir -p "$WP"
+            cp "$CURRENT/deploy/wireplumber-full-volume.conf" "$WP/51-lp-full-volume.conf"
+        fi
+        echo "installed the full-volume default for new outputs in $WP"
+    fi
     echo
     echo "lp $RELEASE is installed. Two things need root, run them yourself:"
     echo

@@ -116,12 +116,21 @@ class QueueMoveRequest(BaseModel):
     path: str                 # the album the UI saw at src; see AlbumQueue.move
 
 
+class AudioOutputRequest(BaseModel):
+    device: str = ''        # a device id from GET /api/settings/audio; '' = system default
+
+
+class AudioEnableRequest(BaseModel):
+    id: str
+    enabled: bool
+
+
 class UpdateInstallRequest(BaseModel):
     when: str = 'idle'      # now | idle (after the album ends) | cancel
 
 
 def create_app(player, library, static_dir, scrobbler=None, display=None,
-               state=None, settings=None, updates=None, looks=None):
+               state=None, settings=None, updates=None, looks=None, audio_labels=None):
     app = FastAPI(title="lp")
     if settings is None:
         settings = VinylSettings()
@@ -706,6 +715,63 @@ def create_app(player, library, static_dir, scrobbler=None, display=None,
     def set_effects(req: EffectsRequest):
         _edit(req.scope, effects=req.effects, grooves=req.grooves)
         return {"effects": settings.effects, "grooves": settings.grooves}
+
+    # --- Audio output: which device the music goes to (HDMI, optical, ...) ---
+    # The ids come from the player's audio output (PipeWire sink names under
+    # aout=pulse). config.yml's audio_labels can rename them, since the system
+    # names ("Built-in Audio Stereo" for HDMI) rarely say where the sound goes.
+    # Outputs can be switched off, which keeps them out of the switcher; the
+    # one in use, and the last one on, cannot be.
+    # Without a state file (tests, --no-display runs) nothing is switched off
+    # and nothing is remembered.
+
+    def _audio_state():
+        lister = getattr(player, "output_devices", None)
+        devices = lister() if lister else []
+        labels = audio_labels or {}
+        disabled = state.get_audio_disabled() if state else set()
+        device = getattr(player, "output_device", None) or ""
+        return {"device": device,
+                # False: the chosen output is unplugged, so the default plays
+                "connected": not device or any(d == device for d, _ in devices),
+                "outputs": [{"id": d, "label": labels.get(d) or desc or d,
+                             "enabled": d not in disabled}
+                            for d, desc in devices]}
+
+    @app.get("/api/settings/audio")
+    def get_audio():
+        return _audio_state()
+
+    @app.post("/api/settings/audio")
+    def set_audio(req: AudioOutputRequest):
+        if not hasattr(player, "set_output_device"):
+            raise HTTPException(400, "this player cannot change its audio output")
+        if req.device:
+            out = next((o for o in _audio_state()["outputs"] if o["id"] == req.device), None)
+            if out is None:
+                raise HTTPException(400, f"no such audio output: {req.device}")
+            if not out["enabled"]:
+                raise HTTPException(400, f"{out['label']} is switched off")
+        player.set_output_device(req.device or None)
+        if state:
+            state.set_audio_device(req.device or None)
+        return _audio_state()
+
+    @app.post("/api/settings/audio/outputs")
+    def enable_audio_output(req: AudioEnableRequest):
+        if not state:
+            raise HTTPException(400, "outputs cannot be switched off without a state file")
+        a = _audio_state()
+        out = next((o for o in a["outputs"] if o["id"] == req.id), None)
+        if out is None:
+            raise HTTPException(400, f"no such audio output: {req.id}")
+        if not req.enabled:
+            if req.id == a["device"]:
+                raise HTTPException(400, f"{out['label']} is playing; switch to another output first")
+            if not any(o["enabled"] for o in a["outputs"] if o["id"] != req.id):
+                raise HTTPException(400, "at least one output has to stay on")
+        state.set_audio_enabled(req.id, req.enabled)
+        return _audio_state()
 
     # --- Library management ---
 

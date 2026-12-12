@@ -4,6 +4,13 @@ music_library_path: /path/to/music
 # PipeWire/PulseAudio desktop so audio follows your default sink.
 # audio_output: alsa
 
+# Names for the outputs in the web UI's audio sheet (the speaker button), by
+# device id. Unlisted outputs show the system's own description. With pulse
+# the ids are sink names: `wpctl status` then `wpctl inspect <id>` shows them.
+# audio_labels:
+#   alsa_output.platform-sound.stereo-fallback: HDMI
+#   alsa_output.usb-Generic_USB_SPDIF_Adapter_202110200032-00.analog-stereo: Optical
+
 display:
   fullscreen: false
   width: 1920

@@ -29,6 +29,12 @@ class UserState:
         # Most-recent-first list of {"artist", "folder", "ts"}; capped at
         # RECENT_ALBUMS_LIMIT, deduped by (artist, folder).
         self.recent_albums = []
+        # Chosen audio output (a device id from PlayerBackend.output_devices),
+        # or None for the system default.
+        self.audio_device = None
+        # Outputs switched off in the web UI: left out of the switcher. Kept by
+        # id, so an unplugged adapter stays off when it comes back.
+        self.audio_disabled = set()
         self._load()
 
     def _load(self):
@@ -57,6 +63,8 @@ class UserState:
                 for e in data.get('recent_albums', [])
                 if e.get('artist') and e.get('folder')
             ][:RECENT_ALBUMS_LIMIT]
+            self.audio_device = data.get('audio_device') or None
+            self.audio_disabled = set(data.get('audio_disabled', []))
         except Exception as e:
             print(f"Failed to load user state: {e}")
 
@@ -71,6 +79,8 @@ class UserState:
                     'last_played': self.last_played,
                     'grid_covers': self.grid_covers,
                     'recent_albums': self.recent_albums,
+                    'audio_device': self.audio_device,
+                    'audio_disabled': sorted(self.audio_disabled),
                 }, f, indent=2)
             os.replace(tmp, self.path)
         except Exception as e:
@@ -143,6 +153,27 @@ class UserState:
                 self.vinyl_favorites.add(style_id)
             else:
                 self.vinyl_favorites.discard(style_id)
+            self._save_locked()
+
+    def get_audio_device(self):
+        with self._lock:
+            return self.audio_device
+
+    def set_audio_device(self, device_id):
+        with self._lock:
+            self.audio_device = device_id or None
+            self._save_locked()
+
+    def get_audio_disabled(self):
+        with self._lock:
+            return set(self.audio_disabled)
+
+    def set_audio_enabled(self, device_id, enabled):
+        with self._lock:
+            if enabled:
+                self.audio_disabled.discard(device_id)
+            else:
+                self.audio_disabled.add(device_id)
             self._save_locked()
 
     def get_grid_covers(self, artist):

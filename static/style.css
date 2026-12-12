@@ -34,7 +34,7 @@ header h1 {
 
 .header-spacer { flex: 1; }
 
-#back-btn, #vinyl-btn, #share-btn {
+#back-btn, #vinyl-btn, #share-btn, #audio-btn {
   background: none;
   border: none;
   color: #eee;
@@ -668,7 +668,7 @@ body.per-row-fixed .tile-grid {
 }
 
 /* Play-confirmation and queue sheets: same bottom-sheet shape as the picker */
-#play-sheet, #queue-sheet {
+#play-sheet, #queue-sheet, #audio-sheet {
   position: fixed;
   inset: 0;
   z-index: 120;
@@ -677,13 +677,13 @@ body.per-row-fixed .tile-grid {
   justify-content: center;
 }
 
-#play-sheet-backdrop, #queue-sheet-backdrop {
+#play-sheet-backdrop, #queue-sheet-backdrop, #audio-sheet-backdrop {
   position: absolute;
   inset: 0;
   background: rgba(0, 0, 0, 0.82);
 }
 
-#play-sheet-content, #queue-sheet-content {
+#play-sheet-content, #queue-sheet-content, #audio-sheet-content {
   position: relative;
   width: 100%;
   max-width: 520px;
@@ -697,7 +697,7 @@ body.per-row-fixed .tile-grid {
   gap: 12px;
 }
 
-#play-sheet-title, #queue-sheet-title {
+#play-sheet-title, #queue-sheet-title, #audio-sheet-title {
   font-size: 0.95rem;
   color: #bbb;
   line-height: 1.4;
@@ -707,13 +707,15 @@ body.per-row-fixed .tile-grid {
   color: #fff;
 }
 
-#play-sheet-buttons, #queue-sheet-buttons {
+#play-sheet-buttons, #queue-sheet-buttons, #audio-sheet-buttons,
+#audio-sheet-list {
   display: flex;
   flex-direction: column;
   gap: 8px;
 }
 
-#play-sheet-buttons button, #queue-sheet-buttons button {
+#play-sheet-buttons button, #queue-sheet-buttons button,
+#audio-sheet-buttons button, #audio-sheet-list button {
   border: none;
   border-radius: 8px;
   padding: 14px;
@@ -723,7 +725,8 @@ body.per-row-fixed .tile-grid {
   cursor: pointer;
 }
 
-#play-sheet-buttons button:active, #queue-sheet-buttons button:active {
+#play-sheet-buttons button:active, #queue-sheet-buttons button:active,
+#audio-sheet-list button:active {
   background: #3a3a3a;
 }
 
@@ -732,7 +735,8 @@ body.per-row-fixed .tile-grid {
   color: #fff;
 }
 
-#play-sheet-buttons .sheet-cancel, #queue-sheet-buttons .sheet-cancel {
+#play-sheet-buttons .sheet-cancel, #queue-sheet-buttons .sheet-cancel,
+#audio-sheet-buttons .sheet-cancel {
   background: none;
   color: #888;
 }
@@ -929,3 +933,94 @@ body.per-row-fixed .tile-grid {
 }
 
 .album-tile.dragging .fav-drag { cursor: grabbing; color: #fff; }
+
+/* Audio output sheet: one button per output, the one in use marked */
+#audio-sheet-list button {
+  text-align: left;
+}
+
+#audio-sheet-list button.active {
+  background: #2f5e48;
+  color: #fff;
+}
+
+#audio-sheet-list button.active::after {
+  content: " \2713";
+}
+
+#audio-sheet-error {
+  color: #c44;
+  font-size: 0.85rem;
+}
+
+#audio-sheet-note {
+  color: #c90;
+  font-size: 0.85rem;
+}
+
+#audio-outputs-title {
+  font-size: 0.75rem;
+  color: #777;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  padding-top: 8px;
+  border-top: 1px solid #262626;
+}
+
+#audio-outputs {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+#audio-outputs li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 2px;
+  color: #ccc;
+  font-size: 0.95rem;
+}
+
+#audio-outputs .audio-output-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* On/off switch, the same shape as Last.fm's on the vinyl page */
+.audio-switch {
+  position: relative;
+  flex: none;
+  width: 40px;
+  height: 22px;
+  background: #333;
+  border-radius: 11px;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  transition: background 0.2s;
+}
+
+.audio-switch[aria-checked="true"] { background: #4a4; }
+
+.audio-switch:disabled { opacity: 0.4; cursor: default; }
+
+.audio-switch::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 18px;
+  height: 18px;
+  background: #eee;
+  border-radius: 50%;
+  transition: transform 0.2s;
+}
+
+.audio-switch[aria-checked="true"]::after { transform: translateX(18px); }
