@@ -886,7 +886,20 @@ function applyTheme() {
   for (const b of document.querySelectorAll('[data-theme-choice]')) {
     b.classList.toggle('on', b.dataset.themeChoice === (saved || 'system'));
   }
+  const flip = document.getElementById('theme-flip');
+  const names = { system: 'Theme: follow the system', light: 'Theme: light', dark: 'Theme: dark' };
+  flip.dataset.choice = saved || 'system';
+  flip.title = names[flip.dataset.choice];
+  flip.setAttribute('aria-label', names[flip.dataset.choice]);
 }
+
+// The phone's button: system, then light, then dark, then back.
+document.getElementById('theme-flip').addEventListener('click', () => {
+  const next = { system: 'light', light: 'dark', dark: 'system' }[localStorage.getItem('theme') || 'system'];
+  if (next === 'system') localStorage.removeItem('theme');
+  else localStorage.setItem('theme', next);
+  applyTheme();
+});
 
 for (const b of document.querySelectorAll('[data-theme-choice]')) {
   b.addEventListener('click', () => {

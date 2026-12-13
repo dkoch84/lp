@@ -246,6 +246,8 @@ svg { fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round
 
 .theme button.on { background: var(--bg); color: var(--text); box-shadow: 0 1px 3px var(--shadow); }
 
+#theme-flip { display: none; }
+
 /* ---------- page frame ---------- */
 
 main {
@@ -1236,11 +1238,31 @@ a.tag:hover { background: var(--raise-3); color: var(--text); }
   .search {
     position: fixed;
     top: calc(10px + env(safe-area-inset-top));
-    right: 12px;
     left: 12px;
+    right: 62px;
     margin: 0;
     background: var(--raise);
   }
+  #theme-flip {
+    position: fixed;
+    top: calc(10px + env(safe-area-inset-top));
+    right: 12px;
+    z-index: 21;
+    display: grid;
+    place-items: center;
+    width: 42px;
+    height: 38px;
+    padding: 0;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--raise);
+    color: var(--text);
+    cursor: pointer;
+  }
+  #theme-flip svg { display: none; width: 18px; height: 18px; }
+  #theme-flip[data-choice="system"] svg[data-for="system"],
+  #theme-flip[data-choice="light"] svg[data-for="light"],
+  #theme-flip[data-choice="dark"] svg[data-for="dark"] { display: block; }
   .nav { flex-direction: column; gap: 3px; font-size: 0.66rem; padding: 6px 8px; }
   .nav svg { width: 21px; height: 21px; }
   main { padding-top: calc(56px + env(safe-area-inset-top)); padding-bottom: 100px; }
