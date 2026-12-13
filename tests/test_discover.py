@@ -475,7 +475,12 @@ def test_listen_links_prefer_the_artists_own_pages():
     from lpdiscover.api import listen_links
     links = listen_links("m", "A B", {"relations": [
         {"type": "bandcamp", "url": {"resource": "https://ab.bandcamp.com/"}},
+        {"type": "free streaming", "url": {"resource": "https://open.spotify.com/artist/x"}},
+        {"type": "streaming", "url": {"resource": "https://tidal.com/artist/1"}},
+        {"type": "official homepage", "url": {"resource": "https://soundcloud.com/ab"}},
         {"type": "official homepage", "url": {"resource": "https://ab.example/"}}]})
+    names = [x["name"] for x in links]
+    assert names == ["Bandcamp", "Website", "YouTube", "ListenBrainz", "MusicBrainz"]
     assert [(x["name"], x["url"]) for x in links][:3] == [
         ("Bandcamp", "https://ab.bandcamp.com/"), ("Website", "https://ab.example/"),
         ("YouTube", "https://www.youtube.com/results?search_query=A%20B%20band")]

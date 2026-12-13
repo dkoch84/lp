@@ -63,12 +63,12 @@ CAA = "https://coverartarchive.org/release-group/{}/front-250"
 SOUNDS_LIKE = {"similar": 1.0, "tour": 0.7, "member": 0.3, "festival": 0.25}
 LESSER = 25000          # listeners on ListenBrainz below which an artist counts as lesser known
 
-# Where to hear someone, by the host of a MusicBrainz URL relation.
-LISTEN_HOSTS = [("bandcamp.com", "Bandcamp"), ("open.spotify.com", "Spotify"),
-                ("music.apple.com", "Apple Music"), ("itunes.apple.com", "Apple Music"),
-                ("music.youtube.com", "YouTube Music"), ("youtube.com", "YouTube"),
-                ("tidal.com", "Tidal"), ("deezer.com", "Deezer"),
-                ("soundcloud.com", "SoundCloud")]
+# Where to hear someone, by the host of a MusicBrainz URL relation. Only
+# these: no links to other streaming services, ever.
+LISTEN_HOSTS = [("bandcamp.com", "Bandcamp"), ("music.youtube.com", "YouTube Music"),
+                ("youtube.com", "YouTube")]
+NOT_LISTENED = ("spotify.com", "apple.com", "tidal.com", "deezer.com", "soundcloud.com",
+                "amazon.com", "qobuz.com", "napster.com", "pandora.com", "audiomack.com")
 
 
 def listen_links(mbid, name, data):
@@ -88,7 +88,9 @@ def listen_links(mbid, name, data):
                 add(label, url)
                 break
         else:
-            if r.get("type") == "official homepage":
+            # a "homepage" that is really another streaming service is not one
+            if r.get("type") == "official homepage" and not any(
+                    host == h or host.endswith("." + h) for h in NOT_LISTENED):
                 add("Website", url)
     q = urllib.parse.quote(name or "")
     if "Bandcamp" not in seen:
