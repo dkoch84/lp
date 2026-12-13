@@ -27,6 +27,7 @@ from fastapi.staticfiles import StaticFiles
 from lpdiscover import info
 from lpdiscover import mb
 from lpdiscover import outside
+from lpdiscover.db import RATING_KEY, rating_key
 from lpdiscover.graph import Graph, artist_key, by_weight
 
 # How credits are grouped on an album page, in this order. A role not listed
@@ -46,7 +47,8 @@ ROLE_GROUPS = OrderedDict([
 
 YEAR = "COALESCE(NULLIF(a.original_date, ''), a.date)"
 ADDED = "(SELECT MIN(t.mtime) FROM tracks t WHERE t.album_id = a.id)"
-ALBUM_COLS = f"a.*, {ADDED} AS added"
+RATING = f"(SELECT r.rating FROM ratings r WHERE r.key = {RATING_KEY})"
+ALBUM_COLS = f"a.*, {ADDED} AS added, {RATING} AS rating"
 ORDER_ARTIST = f"LOWER(COALESCE(NULLIF(a.artist_sort, ''), a.artist)), {YEAR}, a.title"
 # An album's release group: from its tags, else from its cached release.
 RELEASE_GROUP = ("COALESCE(NULLIF(a.releasegroup_mbid, ''), (SELECT json_extract(c.json, "
@@ -89,7 +91,9 @@ def listen_links(mbid, name, data):
     if "Bandcamp" not in seen:
         add("Bandcamp", f"https://bandcamp.com/search?q={q}&item_type=b")
     if "YouTube" not in seen:
-        add("YouTube", f"https://www.youtube.com/results?search_query={q}")
+        # "band" keeps a name like Distant or Lethargy from finding everything else
+        band = urllib.parse.quote(f"{name} band" if name else "")
+        add("YouTube", f"https://www.youtube.com/results?search_query={band}")
     add("ListenBrainz", f"https://listenbrainz.org/artist/{mbid}")
     add("MusicBrainz", f"https://musicbrainz.org/artist/{mbid}")
     return out
@@ -124,7 +128,8 @@ def _album_summary(r):
             "year": (r["original_date"] or r["date"])[:4],
             "release_type": r["release_type"], "label": r["label"], "genre": r["genre"],
             "media": r["media"], "has_cover": bool(r["cover_path"]), "tracks": r["track_count"],
-            "added": r["added"] if "added" in r.keys() else None}
+            "added": r["added"] if "added" in r.keys() else None,
+            "rating": r["rating"] if "rating" in r.keys() else None}
 
 
 def _tag_genres(text):
@@ -154,6 +159,8 @@ def _sort_albums(rows, sort):
         return sorted(rows, key=lambda a: (a["year"] or "0000", a["title"].lower()), reverse=True)
     if sort == "title":
         return sorted(rows, key=lambda a: a["title"].lower())
+    if sort == "rating":                         # best first, the unrated last in artist order
+        return sorted(rows, key=lambda a: -1 if a["rating"] is None else -a["rating"])
     return rows                                  # the library's own order: artist
 
 
@@ -361,6 +368,7 @@ def create_app(db, cfg=None, fetcher=None, web_dir=None, scanner=None, scout=Non
                                 "FROM tracks WHERE album_id=? ORDER BY disc_no, track_no, path",
                                 (album_id,)).fetchall()
         multi_disc = len({t["disc_no"] for t in tracks}) > 1
+        rated = db.con.execute("SELECT rating FROM ratings WHERE key=?", (rating_key(a),)).fetchone()
         label_of = {t["id"]: (f"{t['disc_no']}.{t['track_no']}" if multi_disc else t["track_no"])
                     for t in tracks}
         index_of = {t["id"]: i + 1 for i, t in enumerate(tracks)}
@@ -419,6 +427,7 @@ def create_app(db, cfg=None, fetcher=None, web_dir=None, scanner=None, scout=Non
             "date": a["date"], "original_date": a["original_date"],
             "catalog_number": a["catalog_number"], "country": a["country"],
             "media": a["media"], "duration": a["duration"],
+            "rating": rated["rating"] if rated else None,
             "credit_source": credits[0]["source"] if credits else None,
             "genres": group.get("genres") or _tag_genres(a["genre"]),
             "first_release": group.get("first_release", ""),
@@ -430,6 +439,22 @@ def create_app(db, cfg=None, fetcher=None, web_dir=None, scanner=None, scout=Non
                            "artist": t["artist"], "duration": t["duration"],
                            "credits": per_track[t["id"]]} for t in tracks],
         }
+
+    @app.put("/api/albums/{album_id}/rating")
+    def rate(album_id: int, body: dict):
+        """Rate an album 0 to 10; a rating of null takes it back."""
+        a = _album_row(album_id)
+        value = body.get("rating")
+        with db.con:
+            if value is None:
+                db.con.execute("DELETE FROM ratings WHERE key=?", (rating_key(a),))
+            elif isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= 10:
+                db.con.execute("INSERT INTO ratings (key, rating, rated_at) VALUES (?, ?, ?) "
+                               "ON CONFLICT(key) DO UPDATE SET rating=excluded.rating, "
+                               "rated_at=excluded.rated_at", (rating_key(a), value, time.time()))
+            else:
+                raise HTTPException(422, "rating is a whole number from 0 to 10, or null")
+        return {"rating": value}
 
     @app.get("/api/albums/{album_id}/related")
     def related(album_id: int, limit: int = 12):

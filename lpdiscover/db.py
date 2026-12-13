@@ -114,11 +114,39 @@ CREATE TABLE IF NOT EXISTS info (
     PRIMARY KEY (kind, mbid)
 );
 
+-- Your listens from ListenBrainz (with a token), newest synced on top; they
+-- weight recommendations by what you actually play, and how lately.
+CREATE TABLE IF NOT EXISTS listens (
+    listened_at  INTEGER NOT NULL,     -- unix time
+    recording    TEXT NOT NULL,        -- recording mbid, else the track name
+    artist_mbids TEXT NOT NULL DEFAULT '',   -- space-separated
+    artist       TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (listened_at, recording)
+);
+
+-- Your album ratings, 0 to 10. Keyed by release group when the tags carry
+-- one, else by folder (see RATING_KEY), so a rescan never loses them.
+CREATE TABLE IF NOT EXISTS ratings (
+    key      TEXT PRIMARY KEY,
+    rating   INTEGER NOT NULL CHECK (rating BETWEEN 0 AND 10),
+    rated_at REAL NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS meta (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL
 );
 """
+
+
+# An album's key in ratings, as SQL over albums aliased a, and in Python.
+RATING_KEY = ("CASE WHEN a.releasegroup_mbid != '' THEN 'rg:' || a.releasegroup_mbid "
+              "ELSE 'path:' || a.path END")
+
+
+def rating_key(album):
+    rg = album["releasegroup_mbid"]
+    return f"rg:{rg}" if rg else f"path:{album['path']}"
 
 
 def connect(path):

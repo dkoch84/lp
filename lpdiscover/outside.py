@@ -12,7 +12,9 @@ Two sources, both keyed by MusicBrainz artist id:
                 lot; a festival counts a little
 
 A candidate scores for every library artist that points at it, weighted by
-how close the match is and how many albums of that artist the library holds.
+how close the match is, by how much and how lately you play that artist
+(lpdiscover/listens.py; without listens, by how many of their albums the
+library holds), and by how you rate their albums (rating_factor).
 Anything already in the library is left out. ``Scout`` fetches what is
 missing on its own thread: the sources first, then for the best candidates
 their MusicBrainz and Wikipedia details (lpdiscover/info.py), their albums
@@ -32,7 +34,8 @@ import math
 import threading
 import time
 
-from lpdiscover import mb
+from lpdiscover import listens, mb
+from lpdiscover.db import RATING_KEY
 
 LB_SIMILAR = ("https://labs.api.listenbrainz.org/similar-artists/json?artist_mbids={}"
               "&algorithm=session_based_days_7500_session_300_contribution_5_threshold_10"
@@ -47,6 +50,34 @@ REFRESH_AFTER = 30 * 86400      # fetch an answer again after this long
 MEMBER_WEIGHT = 0.8              # a member's other band, against a perfect similarity
 FAME = 50000                     # listeners at which an artist's score is halved: the
                                  # point is what you have not heard yet
+
+
+def tour_weight(total):
+    """Shows shared with one library artist, summed, with diminishing
+    returns: a whole tour together counts about 2.7 shows, not 30."""
+    if total <= SHOW_WEIGHT:
+        return total
+    return SHOW_WEIGHT * (1 + 0.5 * math.log(total / SHOW_WEIGHT))
+
+
+def rating_factor(rating):
+    """What your rating of an artist's albums (their mean, 0 to 10) does to
+    how much they count: 5 changes nothing, 10 is four times, 0 a quarter."""
+    if rating is None:
+        return 1.0
+    return 2 ** ((rating - 5) / 2.5)
+
+
+def artist_ratings(db):
+    """{library artist mbid: mean rating of their rated albums}."""
+    sums = {}
+    for mbids, rating in db.con.execute(
+            f"SELECT a.artist_mbids, r.rating FROM albums a JOIN ratings r ON r.key = {RATING_KEY}"):
+        ids = mbids.split()
+        if ids:
+            total, n = sums.get(ids[0], (0, 0))
+            sums[ids[0]] = (total + rating, n + 1)
+    return {k: total / n for k, (total, n) in sums.items()}
 
 
 def fame_factor(listeners):
@@ -121,7 +152,14 @@ def candidates(db):
     is how well they fit; score is match held back by fame_factor."""
     lib = library_artists(db)
     lib_names = {name.lower() for name, _ in lib.values()}
+    heard = listens.plays(db, lib)
+    rated = artist_ratings(db)
     out = {}
+
+    def counts(ref):
+        """How much a library artist's pointers count."""
+        base = 1 + math.log(lib[ref][1]) if heard is None else listens.weight(heard.get(ref))
+        return base * rating_factor(rated.get(ref))
 
     def add(mbid, name, weight, because=None, member=None, show=None):
         if mbid in lib or mbid == VARIOUS or name.lower() in lib_names:
@@ -142,7 +180,7 @@ def candidates(db):
         if not rows:
             continue
         top = max(r.get("score") or 0 for r in rows) or 1
-        held = 1 + math.log(lib[ref][1])
+        held = counts(ref)
         for r in rows:
             add(r["artist_mbid"], r.get("name") or "", (r.get("score") or 0) / top * held,
                 because=ref)
@@ -152,16 +190,12 @@ def candidates(db):
         for person, person_name in _members(rels.get(band, {})):
             for other, other_name in _bands(rels.get(person, {})):
                 if other != band:
-                    add(other, other_name, MEMBER_WEIGHT, because=band,
+                    add(other, other_name, MEMBER_WEIGHT * counts(band), because=band,
                         member={"key": person, "name": person_name,
                                 "of": {"key": band, "name": lib[band][0]}})
 
-    pops = load_kind(db, "lb-pop", out)
-    for c in out.values():
-        c["listeners"] = (pops.get(c["mbid"]) or {}).get("total_user_count")
-        c["match"] = c["score"]
-        c["score"] *= fame_factor(c["listeners"])
     for ref, data in load_kind(db, "events", lib).items():
+        billed = {}                     # candidate: (name, summed show weight, [show])
         for e in data.get("events", []):
             lineup = {r["artist"]["id"]: r["artist"]["name"] for r in e.get("relations", [])
                       if r.get("target-type") == "artist" and r.get("artist")}
@@ -173,7 +207,18 @@ def candidates(db):
                     "small": small, "with": {"key": ref, "name": lib[ref][0]}}
             for mbid, name in lineup.items():
                 if mbid != ref:
-                    add(mbid, name, weight, because=ref, show=show)
+                    _, total, shows = billed.get(mbid, (name, 0.0, []))
+                    billed[mbid] = (name, total + weight, shows + [show])
+        for mbid, (name, total, shows) in billed.items():
+            add(mbid, name, tour_weight(total) * counts(ref), because=ref)
+            for show in shows:
+                add(mbid, name, 0, show=show)
+
+    pops = load_kind(db, "lb-pop", out)
+    for c in out.values():
+        c["listeners"] = (pops.get(c["mbid"]) or {}).get("total_user_count")
+        c["match"] = c["score"]
+        c["score"] *= fame_factor(c["listeners"])
 
     ranked = sorted(out.values(), key=lambda c: (-c["score"], c["name"].lower()))
     for c in ranked:
@@ -291,6 +336,12 @@ class Scout:
                          got.get(m))
 
     def run_once(self):
+        if self.lb_token:
+            self.stage, self.done, self.total = "listens", 0, 1
+            try:
+                listens.sync(self.db, self.lb)
+            except Exception as e:      # recommendations still work on what is held
+                self.last_error = f"listens: {e!r}"
         lib = list(library_artists(self.db))
         have = self._have("lb-similar")
         self._each("similar", [m for m in lib if m not in have], self._similar)
