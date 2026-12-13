@@ -29,3 +29,6 @@ _shot_art.png
 lpstudio/templates/
 # test scratch files (tests/conftest.py points TMPDIR here, never /tmp)
 .test-tmp/
+# lp-discover deploy settings (hostnames, addresses): never committed
+deploy/discover/local.env
+deploy/discover/.image-tag

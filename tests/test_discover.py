@@ -1,0 +1,587 @@
+"""Tests for lp-discover: tag reading, the library scan, MusicBrainz credits and
+the API that serves them.
+
+The library is built on disk from tiny WAV files with ID3 tags (mutagen tags
+WAV the way Picard tags MP3), so the scan reads real files. MusicBrainz is
+never called: its answers are canned dicts in the shape the web service
+returns.
+
+    .venv/bin/python -m pytest tests/test_discover.py
+"""
+import io
+import json
+import os
+import sys
+import urllib.error
+import wave
+
+import pytest
+from fastapi.testclient import TestClient
+from mutagen.id3 import TALB, TIPL, TIT2, TMCL, TPE1, TPE2, TPUB, TRCK, TXXX, UFID
+from mutagen.wave import WAVE
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from lpdiscover import mb, tags
+from lpdiscover.api import create_app
+from lpdiscover.db import Database
+from lpdiscover.scan import album_folders, scan
+
+REL = "11111111-1111-1111-1111-111111111111"
+REC = [f"aaaaaaaa-0000-0000-0000-00000000000{i}" for i in range(1, 4)]
+PRODUCER = "pppppppp-0000-0000-0000-000000000001"
+GUITARIST = "gggggggg-0000-0000-0000-000000000001"
+WRITER = "wwwwwwww-0000-0000-0000-000000000001"
+
+
+def _wav(path, **frames):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with wave.open(path, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(8000)
+        w.writeframes(b"\0\0" * 800)          # 0.1 s of silence
+    f = WAVE(path)
+    f.add_tags()
+    for frame in frames.values():
+        f.tags.add(frame)
+    f.save()
+
+
+def _track(path, n, title, album="Mirror", artist="Glass Bell", release=REL, rec=None,
+           extra=()):
+    frames = {"tit2": TIT2(encoding=3, text=title), "talb": TALB(encoding=3, text=album),
+              "tpe1": TPE1(encoding=3, text=artist), "tpe2": TPE2(encoding=3, text=artist),
+              "trck": TRCK(encoding=3, text=f"{n}/3"), "tpub": TPUB(encoding=3, text="Echo Hall")}
+    if release:
+        frames["rel"] = TXXX(encoding=3, desc="MusicBrainz Album Id", text=release)
+    if rec:
+        frames["ufid"] = UFID(owner="http://musicbrainz.org", data=rec.encode())
+    for i, fr in enumerate(extra):
+        frames[f"x{i}"] = fr
+    _wav(path, **frames)
+
+
+@pytest.fixture
+def library(tmp_path):
+    root = tmp_path / "Music"
+    mirror = root / "Glass Bell" / "2019 - Mirror"
+    for i, title in enumerate(["Open", "Close", "Ajar"]):
+        _track(str(mirror / f"0{i + 1} {title}.wav"), i + 1, title, rec=REC[i],
+               extra=[TIPL(encoding=3, people=[["producer", "Tag Producer"]])] if i == 0 else [])
+    # No MusicBrainz id: its tag credits are all it has. An MP3-style tagger
+    # put a musician in TIPL with the instrument as the role.
+    demo = root / "Glass Bell" / "2015 - Demos"
+    _track(str(demo / "01 Rough.wav"), 1, "Rough", album="Demos", release=None,
+           extra=[TMCL(encoding=3, people=[["drums", "Pat Skins"]]),
+                  TIPL(encoding=3, people=[["bass guitar", "Lo End"]])])
+    # Two discs in subfolders: one album.
+    box = root / "Other Band" / "2001 - Box"
+    _track(str(box / "CD1" / "01 One.wav"), 1, "One", album="Box", artist="Other Band",
+           release="22222222-2222-2222-2222-222222222222")
+    _track(str(box / "CD2" / "01 Two.wav"), 1, "Two", album="Box", artist="Other Band",
+           release="22222222-2222-2222-2222-222222222222")
+    return root
+
+
+@pytest.fixture
+def db(tmp_path):
+    return Database(str(tmp_path / "data" / "discover.db"))
+
+
+def _release_json():
+    """A MusicBrainz release with credits at all three levels."""
+    def artist(mbid, name):
+        return {"id": mbid, "name": name}
+
+    def track(pos, rec, rels):
+        return {"position": pos, "number": str(pos), "title": f"t{pos}",
+                "recording": {"id": rec, "title": f"t{pos}", "relations": rels}}
+    return {
+        "id": REL, "title": "Mirror",
+        "relations": [
+            {"type": "producer", "target-type": "artist", "attributes": [],
+             "artist": artist(PRODUCER, "Ann Producer")},
+            {"type": "photography", "target-type": "artist", "attributes": [],
+             "artist": artist("ph", "Shutter Bug")},
+            {"type": "amazon asin", "target-type": "url", "url": {"resource": "x"}},
+        ],
+        "media": [{"position": 1, "tracks": [
+            track(1, REC[0], [
+                {"type": "instrument", "target-type": "artist", "attributes": ["guitar", "piano"],
+                 "artist": artist(GUITARIST, "Gil Tar")},
+                {"type": "performance", "target-type": "work", "attributes": [],
+                 "work": {"title": "Open", "relations": [
+                     {"type": "composer", "target-type": "artist", "attributes": [],
+                      "artist": artist(WRITER, "Wren Writer")}]}},
+            ]),
+            track(2, REC[1], [
+                {"type": "instrument", "target-type": "artist", "attributes": ["guitar", "piano"],
+                 "artist": artist(GUITARIST, "Gil Tar")},
+            ]),
+            track(3, "not-in-this-copy", [
+                {"type": "vocal", "target-type": "artist", "attributes": ["lead vocals"],
+                 "artist": artist("v", "Val Voice")},
+            ]),
+        ]}],
+    }
+
+
+# --- tags ---
+
+def test_id3_tags_map_to_picard_names(library):
+    path = str(library / "Glass Bell" / "2019 - Mirror" / "01 Open.wav")
+    fields, credits, duration = tags.read(path)
+    assert tags.first(fields, "album") == "Mirror"
+    assert tags.first(fields, "albumartist") == "Glass Bell"
+    assert tags.first(fields, "musicbrainz_albumid") == REL
+    assert tags.first(fields, "musicbrainz_trackid") == REC[0]
+    assert tags.first(fields, "label") == "Echo Hall"
+    assert tags.number(fields, "tracknumber") == 1
+    assert credits == [["producer", "Tag Producer", ""]]
+    assert duration == pytest.approx(0.1, abs=0.02)
+
+
+def test_musicians_in_tmcl_and_tipl_become_instrument_credits(library):
+    fields, credits, _ = tags.read(str(library / "Glass Bell" / "2015 - Demos" / "01 Rough.wav"))
+    assert sorted(credits) == [["instrument", "Lo End", "bass guitar"],
+                               ["instrument", "Pat Skins", "drums"]]
+
+
+def test_vorbis_performer_splits_name_and_instrument():
+    fields = tags._from_vorbis({"PERFORMER": ["Jane Doe (guitar, vocals)", "Solo"]})
+    assert fields["performer"] == ["Jane Doe (guitar, vocals)", "Solo"]
+    assert tags._split_performer("Jane Doe (guitar, vocals)") == ("Jane Doe", "guitar, vocals")
+    assert tags._split_performer("Solo") == ("Solo", "")
+
+
+def test_an_unreadable_file_reads_as_empty(tmp_path):
+    p = tmp_path / "junk.flac"
+    p.write_bytes(b"not audio")
+    assert tags.read(str(p)) == ({}, [], 0.0)
+
+
+def test_joined_names_split_but_bands_with_a_slash_stay_whole():
+    assert tags.split_names("Alex One/Brandon Two/Chris Three") == \
+        ["Alex One", "Brandon Two", "Chris Three"]
+    assert tags.split_names("Ann; Bo") == ["Ann", "Bo"]
+    assert tags.split_names("AC/DC") == ["AC/DC"]
+
+
+# --- scan ---
+
+def test_disc_folders_fold_into_one_album(library):
+    folders = album_folders(str(library))
+    box = str(library / "Other Band" / "2001 - Box")
+    assert box in folders
+    assert [os.path.basename(p) for p in folders[box]] == ["01 One.wav", "01 Two.wav"]
+
+
+def test_scan_indexes_albums_tracks_and_tag_credits(library, db):
+    r = scan(db, str(library))
+    assert r == {"albums": 3, "read": 3, "removed": 0}
+    rows = {a["title"]: a for a in db.con.execute("SELECT * FROM albums")}
+    assert rows["Mirror"]["release_mbid"] == REL
+    assert rows["Mirror"]["track_count"] == 3
+    assert rows["Mirror"]["label"] == "Echo Hall"
+    assert rows["Box"]["track_count"] == 2
+    credits = db.con.execute("SELECT person, role, source FROM credits ORDER BY person").fetchall()
+    assert [tuple(c) for c in credits] == [("Lo End", "instrument", "tag"),
+                                           ("Pat Skins", "instrument", "tag"),
+                                           ("Tag Producer", "producer", "tag")]
+
+
+def test_a_rescan_reads_only_what_changed(library, db):
+    scan(db, str(library))
+    assert scan(db, str(library))["read"] == 0
+    db.set_meta("index_version", 1)           # an older reader: reread all
+    assert scan(db, str(library))["read"] == 3
+    p = library / "Glass Bell" / "2019 - Mirror" / "02 Close.wav"
+    os.utime(p, (1, 1))
+    assert scan(db, str(library))["read"] == 1
+    import shutil
+    shutil.rmtree(library / "Other Band")
+    r = scan(db, str(library))
+    assert r["removed"] == 1
+    assert db.con.execute("SELECT COUNT(*) FROM albums").fetchone()[0] == 2
+
+
+# --- MusicBrainz ---
+
+def test_release_credits_cover_release_recording_and_work_levels():
+    credits = mb.release_credits(_release_json())
+    seen = {(c["person"], c["role"], c["detail"], c["recording"]) for c in credits}
+    assert ("Ann Producer", "producer", "", None) in seen
+    assert ("Gil Tar", "instrument", "guitar, piano", REC[0]) in seen
+    assert ("Wren Writer", "composer", "", REC[0]) in seen
+    assert ("Val Voice", "vocal", "lead vocals", "not-in-this-copy") in seen
+    assert not any(c["role"] == "amazon asin" for c in credits)   # url rels are not people
+
+
+def test_apply_release_matches_tracks_and_skips_ones_not_here(library, db):
+    scan(db, str(library))
+    album_id = db.con.execute("SELECT id FROM albums WHERE release_mbid=?", (REL,)).fetchone()[0]
+    n = mb.apply_release(db, album_id, _release_json())
+    rows = db.con.execute("SELECT person, track_id FROM credits WHERE source='mb' "
+                          "AND album_id=?", (album_id,)).fetchall()
+    assert n == len(rows) == 5            # 2 release + 2 guitar + 1 composer; vocal skipped
+    assert "Val Voice" not in {r["person"] for r in rows}
+
+
+class _Res(io.BytesIO):
+    status = 200
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+
+def _opener(answers, seen):
+    def open_(req, timeout=None):
+        seen.append(req)
+        a = answers.pop(0)
+        if isinstance(a, int):
+            raise urllib.error.HTTPError(req.full_url, a, "x", {"Retry-After": "7"}, None)
+        return _Res(json.dumps(a).encode())
+    return open_
+
+
+def test_client_backs_off_on_503_and_names_itself():
+    seen, pauses = [], []
+    c = mb.Client(version="v1", interval=0, opener=_opener([503, {"id": REL}], seen),
+                  sleep=pauses.append)
+    assert c.get("release", REL, mb.RELEASE_INC) == (200, {"id": REL})
+    assert 7.0 in pauses                   # Retry-After honoured
+    assert seen[0].get_header("User-agent").startswith("lp-discover/v1 (")
+    assert "inc=" in seen[0].full_url and "fmt=json" in seen[0].full_url
+
+
+def test_client_returns_other_errors_at_once():
+    c = mb.Client(interval=0, opener=_opener([404], []), sleep=lambda s: None)
+    assert c.get("release", REL, mb.RELEASE_INC) == (404, None)
+
+
+def test_fetcher_fills_credits_and_remembers_misses(library, db):
+    scan(db, str(library))
+    answers = {REL: _release_json()}
+
+    class FakeClient:
+        calls = []
+
+        def get(self, kind, mbid, inc):
+            self.calls.append(mbid)
+            return (200, answers[mbid]) if mbid in answers else (404, None)
+    f = mb.Fetcher(db, FakeClient())
+    assert sorted(f.pending()) == sorted([REL, "22222222-2222-2222-2222-222222222222"])
+    f.run_once()
+    assert f.status()["done"] == 1 and f.status()["failed"] == 1
+    assert f.pending() == []               # the 404 is remembered too
+    assert db.con.execute("SELECT COUNT(*) FROM credits WHERE source='mb'").fetchone()[0] == 5
+
+
+# --- API ---
+
+@pytest.fixture
+def client(library, db):
+    scan(db, str(library))
+    album_id = db.con.execute("SELECT id FROM albums WHERE release_mbid=?", (REL,)).fetchone()[0]
+    mb.apply_release(db, album_id, _release_json())
+    return TestClient(create_app(db)), album_id
+
+
+def test_album_credits_group_and_say_which_tracks(client):
+    c, album_id = client
+    a = c.get(f"/api/albums/{album_id}").json()
+    assert a["title"] == "Mirror" and a["credit_source"] == "mb"
+    groups = {g["group"]: g["lines"] for g in a["credits"]}
+    assert list(groups) == ["Musicians", "Production", "Writing", "Artwork"]
+    gil = groups["Musicians"][0]
+    assert (gil["person"], gil["detail"], gil["tracks"]) == ("Gil Tar", "guitar, piano", "1-2")
+    assert groups["Production"][0]["tracks"] == ""          # whole album
+    # MusicBrainz credits replace the tag ones that repeat them
+    assert "Tag Producer" not in json.dumps(a["credits"])
+    t1 = a["tracklist"][0]
+    assert {x["person"] for x in t1["credits"]} == {"Gil Tar", "Wren Writer"}
+
+
+def test_an_album_without_mb_shows_its_tag_credits(client):
+    c, _ = client
+    demo = next(x for x in c.get("/api/albums").json() if x["title"] == "Demos")
+    a = c.get(f"/api/albums/{demo['id']}").json()
+    assert a["credit_source"] == "tag"
+    assert [line["person"] for g in a["credits"] for line in g["lines"]] == ["Lo End", "Pat Skins"]
+
+
+def test_stats_and_lists(client):
+    c, _ = client
+    s = c.get("/api/stats").json()
+    assert s["people"][0]["albums"] == 1
+    assert {"label": "Echo Hall", "albums": 3} in s["labels"]
+    assert [x["name"] for x in c.get("/api/artists").json()] == ["Glass Bell", "Other Band"]
+    assert [x["title"] for x in c.get("/api/albums", params={"artist": "Glass Bell"}).json()] \
+        == ["Demos", "Mirror"]
+    st = c.get("/api/status").json()
+    assert st["albums"] == 3 and st["tracks"] == 6 and st["with_release_id"] == 2
+
+
+def test_missing_album_and_cover_are_404(client):
+    c, album_id = client
+    assert c.get("/api/albums/9999").status_code == 404
+    assert c.get(f"/api/albums/{album_id}/cover").status_code == 404   # no art in the fixture
+
+
+def test_people_link_bands_members_and_albums(client):
+    c, album_id = client
+    a = c.get(f"/api/albums/{album_id}").json()
+    gil = next(p for p in a["cast"] if p["person"] == "Gil Tar")
+    assert gil["key"] == GUITARIST and gil["does"] == ["guitar, piano"]
+    p = c.get(f"/api/people/{GUITARIST}").json()
+    assert p["name"] == "Gil Tar" and p["albums"] == []
+    assert [x["title"] for x in p["appears_on"]] == ["Mirror"]
+    assert {"role": "guitar", "albums": 1} in p["roles"]      # "guitar, piano" counts as both
+    assert "Ann Producer" in {x["person"] for x in p["partners"]}
+    # a band known only by name: its albums, and the tag credits on them
+    band = c.get("/api/people/n:Glass Bell").json()
+    assert [x["title"] for x in band["albums"]] == ["Demos", "Mirror"]
+    assert c.get("/api/people/n:Nobody").status_code == 404
+
+
+def test_a_tag_credit_joins_the_person_musicbrainz_knows(client, db):
+    c, album_id = client
+    demo = db.con.execute("SELECT id FROM albums WHERE title='Demos'").fetchone()[0]
+    db.con.execute("INSERT INTO credits (album_id, track_id, person_mbid, person, role, detail, "
+                   "source) VALUES (?, NULL, '', 'Gil Tar', 'instrument', 'guitar', 'tag')",
+                   (demo,))
+    db.con.commit()
+    p = c.get(f"/api/people/{GUITARIST}").json()
+    assert {x["title"] for x in p["appears_on"]} == {"Mirror", "Demos"}
+
+
+def test_related_albums_and_filters(client, db):
+    c, album_id = client
+    rel = c.get(f"/api/albums/{album_id}/related").json()
+    assert [x["title"] for x in rel["more"]] == ["Demos"]
+    assert rel["connections"] == []          # nobody else shares people
+    assert [x["title"] for x in c.get("/api/albums", params={"label": "Echo Hall",
+                                                             "sort": "title"}).json()] \
+        == ["Box", "Demos", "Mirror"]
+    assert c.get("/api/artists").json()[0]["key"] == "n:Glass Bell"
+    assert c.get("/api/labels").json()[0] == {"label": "Echo Hall", "albums": 3, "first": "",
+                                              "last": "", "cover": None}
+
+
+def _graph_library(db):
+    """Four bands: A and B share a producer, B and C a singer, D stands alone;
+    A and D share only a mastering engineer, which does not count."""
+    albums = [(1, "A", "2001-12-12"), (2, "B", "1999-06-01"), (3, "C", "2005-01-01"),
+              (4, "D", "2010-01-01")]
+    for i, artist, date in albums:
+        db.con.execute("INSERT INTO albums (id, path, title, artist, date) VALUES (?, ?, ?, ?, ?)",
+                       (i, f"/m/{i}", f"Record {artist}", artist, date))
+    credits = [(1, "Pat Producer", "producer", ""), (2, "Pat Producer", "producer", ""),
+               (2, "Sam Singer", "vocal", "guest"), (3, "Sam Singer", "vocal", "lead vocals"),
+               (1, "Max Master", "mastering", ""), (4, "Max Master", "mastering", "")]
+    for album, person, role, detail in credits:
+        db.con.execute("INSERT INTO credits (album_id, person, role, detail, source) "
+                       "VALUES (?, ?, ?, ?, 'tag')", (album, person, role, detail))
+    db.con.commit()
+
+
+def test_paths_run_through_people_but_not_mastering(db):
+    from lpdiscover.graph import Graph
+    _graph_library(db)
+    g = Graph(db)
+    assert g.path("n:A", "n:C") == ["n:A", "n:Pat Producer", "n:B", "n:Sam Singer", "n:C"]
+    assert g.path("n:A", "n:D") is None
+    assert [k for k, _ in g.threads(min_artists=2)] == ["n:Pat Producer", "n:Sam Singer"]
+    assert list(g.neighbours("n:B")) == ["n:A", "n:C"]
+
+
+def test_discover_api_draws_chains_and_this_week(db, monkeypatch):
+    import datetime as dt
+    from fastapi.testclient import TestClient
+    from lpdiscover.api import create_app
+
+    class Today(dt.date):
+        @classmethod
+        def today(cls):
+            return cls(2026, 12, 10)
+    monkeypatch.setattr("lpdiscover.api.datetime.date", Today)
+    _graph_library(db)
+    c = TestClient(create_app(db))
+    p = c.get("/api/path", params={"a": "n:A", "b": "n:C"}).json()
+    assert [n["name"] for n in p["nodes"]] == ["A", "Pat Producer", "B", "Sam Singer", "C"]
+    assert [link["roles"] for link in p["links"]] == [["producer"], ["producer"],
+                                                      ["guest vocals"], ["lead vocals"]]
+    assert c.get("/api/path", params={"a": "n:A", "b": "n:D"}).json() is None
+    d = c.get("/api/discover", params={"seed": 1}).json()
+    assert [(a["title"], a["years"]) for a in d["this_week"]] == [("Record A", 25)]
+    assert c.get("/api/people/n:B").json()["neighbours"][0]["name"] == "A"
+
+
+TOOLISH = "11111111-0000-0000-0000-00000000000a"
+SIMILAR_BAND = "22222222-0000-0000-0000-00000000000b"
+SIDE_PROJECT = "33333333-0000-0000-0000-00000000000c"
+SINGER = "44444444-0000-0000-0000-00000000000d"
+
+
+def _outside_library(db):
+    from lpdiscover import mb
+    for i in (1, 2):
+        db.con.execute("INSERT INTO albums (id, path, title, artist, artist_mbids) "
+                       "VALUES (?, ?, ?, 'Toolish', ?)", (i, f"/m/{i}", f"Record {i}", TOOLISH))
+    db.con.commit()
+    mb.store(db, "lb-similar", TOOLISH, 200, [
+        {"artist_mbid": SIMILAR_BAND, "name": "Similar Band", "score": 900},
+        {"artist_mbid": TOOLISH, "name": "Toolish", "score": 800},
+        {"artist_mbid": SIDE_PROJECT, "name": "Side Project", "score": 300}])
+    mb.store(db, "artist-rels", TOOLISH, 200, {"relations": [
+        {"type": "member of band", "direction": "backward",
+         "artist": {"id": SINGER, "name": "Sam Singer"}}]})
+    mb.store(db, "artist-rels", SINGER, 200, {"relations": [
+        {"type": "member of band", "direction": "forward",
+         "artist": {"id": TOOLISH, "name": "Toolish"}},
+        {"type": "member of band", "direction": "forward",
+         "artist": {"id": SIDE_PROJECT, "name": "Side Project"}}]})
+
+
+def test_candidates_leave_out_the_library_and_add_up_reasons(db):
+    from lpdiscover import outside
+    _outside_library(db)
+    cands = outside.candidates(db)
+    assert [c["name"] for c in cands] == ["Similar Band", "Side Project"]
+    side = cands[1]
+    assert side["because"] == [TOOLISH]
+    assert side["members"] == [{"key": SINGER, "name": "Sam Singer",
+                                "of": {"key": TOOLISH, "name": "Toolish"}}]
+
+
+def test_albums_skip_live_and_compilations_and_pick_a_start():
+    from lpdiscover import outside
+    albums = outside.albums_of({"release-groups": [
+        {"id": "a", "title": "Debut", "primary-type": "Album", "first-release-date": "2001",
+         "rating": {"votes-count": 3}},
+        {"id": "b", "title": "Classic", "primary-type": "Album", "first-release-date": "2004-02-01",
+         "rating": {"votes-count": 9}},
+        {"id": "c", "title": "Live", "primary-type": "Album", "secondary-types": ["Live"]},
+        {"id": "d", "title": "Early", "primary-type": "EP", "first-release-date": "1999"}]})
+    assert [a["id"] for a in albums] == ["d", "a", "b"]
+    assert outside.start_here(albums)["id"] == "b"
+
+
+def test_listen_links_prefer_the_artists_own_pages():
+    from lpdiscover.api import listen_links
+    links = listen_links("m", "A B", {"relations": [
+        {"type": "bandcamp", "url": {"resource": "https://ab.bandcamp.com/"}},
+        {"type": "official homepage", "url": {"resource": "https://ab.example/"}}]})
+    assert [(x["name"], x["url"]) for x in links][:3] == [
+        ("Bandcamp", "https://ab.bandcamp.com/"), ("Website", "https://ab.example/"),
+        ("YouTube", "https://www.youtube.com/results?search_query=A%20B")]
+
+
+def test_scout_fetches_sources_then_details(db):
+    from lpdiscover import outside
+
+    class Fake:
+        def __init__(self):
+            self.urls = []
+
+        def fetch(self, url, body=None):
+            self.urls.append(url)
+            if "similar" in url:
+                return 200, [{"artist_mbid": SIMILAR_BAND, "name": "Similar Band", "score": 1}]
+            return 200, [{"artist_mbid": SIMILAR_BAND, "total_user_count": 1200}]
+
+        def get(self, kind, mbid, inc):
+            self.urls.append(f"{kind}/{mbid}?{inc}")
+            return 200, {"relations": []}
+
+        def browse(self, kind, query):
+            self.urls.append(f"{kind}?{query}")
+            return 200, {"release-groups": []}
+
+    class Describer:
+        described = []
+
+        def fetch_one(self, kind, mbid):
+            self.described.append(mbid)
+            db.con.execute("INSERT INTO info (kind, mbid, status, data, image, fetched_at) "
+                           "VALUES (?, ?, 200, '{}', '', ?)", (kind, mbid, __import__("time").time()))
+            db.con.commit()
+    _outside_library(db)
+    db.con.execute("DELETE FROM mb_cache")
+    db.con.commit()
+    lb, client, desc = Fake(), Fake(), Describer()
+    outside.Scout(db, client, lb, desc).run_once()
+    assert any(TOOLISH in u and "similar" in u for u in lb.urls)
+    assert f"artist/{TOOLISH}?artist-rels" in client.urls
+    assert desc.described == [SIMILAR_BAND]
+    assert outside.load_kind(db, "lb-pop")[SIMILAR_BAND]["total_user_count"] == 1200
+
+
+def test_a_small_bill_counts_more_than_a_festival(db):
+    from lpdiscover import mb, outside
+    _outside_library(db)
+    opener, fest = "55555555-0000-0000-0000-00000000000e", "66666666-0000-0000-0000-00000000000f"
+    crowd = [{"target-type": "artist", "artist": {"id": f"77777777-0000-0000-0000-0000000000{i:02d}",
+                                                  "name": f"Act {i}"}} for i in range(20)]
+    me = {"target-type": "artist", "artist": {"id": TOOLISH, "name": "Toolish"}}
+    mb.store(db, "events", TOOLISH, 200, {"events": [
+        {"name": "Toolish tour, Leeds", "type": "Concert", "life-span": {"begin": "2019-03-02"},
+         "relations": [me, {"target-type": "artist", "artist": {"id": opener, "name": "Opener"}}]},
+        {"name": "Big Fest", "type": "Festival", "life-span": {"begin": "2019-07-01"},
+         "relations": [me, {"target-type": "artist", "artist": {"id": fest, "name": "Fest Act"}},
+                       *crowd]}]})
+    cands = {c["name"]: c for c in outside.candidates(db)}
+    assert cands["Opener"]["score"] > 10 * cands["Fest Act"]["score"]
+    assert cands["Opener"]["shows"][0]["name"] == "Toolish tour, Leeds"
+    assert cands["Opener"]["shows"][0]["small"] and not cands["Fest Act"]["shows"][0]["small"]
+
+
+def test_the_most_played_album_is_where_to_start():
+    from lpdiscover import outside
+    albums = outside.albums_of({"release-groups": [
+        {"id": "a", "title": "Rated", "primary-type": "Album", "rating": {"votes-count": 9}},
+        {"id": "b", "title": "Played", "primary-type": "Album"}]},
+        [{"id": "b", "listeners": 500}, {"id": "a", "listeners": 20}])
+    assert outside.start_here(albums)["id"] == "b"
+
+
+def test_answers_go_stale_and_a_failed_refresh_keeps_the_old_one(db):
+    import time
+    from lpdiscover import mb, outside
+    mb.store(db, "events", "fresh", 200, {"events": []})
+    mb.store(db, "events", "stale", 200, {"events": [{"name": "old"}]})
+    mb.store(db, "events", "failed", 503, None)
+    db.con.execute("UPDATE mb_cache SET fetched_at=? WHERE mbid='stale'", (time.time() - 40 * 86400,))
+    db.con.commit()
+    assert outside.fetched(db, "events", retry_after=86400) == {"fresh", "failed"}
+    outside.store(db, "events", "stale", 0, None)
+    assert mb.cached(db, "events", "stale") == (200, {"events": [{"name": "old"}]})
+    outside.store(db, "events", "stale", 200, {"events": []})
+    assert "stale" in outside.fetched(db, "events", retry_after=86400)
+
+
+def test_a_scan_wakes_the_scout(db):
+    import time
+    from fastapi.testclient import TestClient
+    from lpdiscover.api import create_app
+
+    class Scout:
+        woken = 0
+
+        def wake(self):
+            self.woken += 1
+
+        def status(self):
+            return None
+    scout = Scout()
+    c = TestClient(create_app(db, scanner=lambda: {"albums": 0}, scout=scout))
+    c.post("/api/scan")
+    for _ in range(100):
+        if scout.woken:
+            break
+        time.sleep(0.02)
+    assert scout.woken == 1

@@ -32,6 +32,7 @@ def pytest_configure(config):
         config.option.basetemp = os.path.join(TEST_TMP, "pytest")
     config.addinivalue_line("markers", "deck: tests lp-deck (the desktop Qt player)")
     config.addinivalue_line("markers", "studio: tests lp-studio (the vinyl authoring tool)")
+    config.addinivalue_line("markers", "discover: tests lp-discover (library credits and discovery)")
 
 
 # Which app a test file covers, from what it imports, so the Makefile can run
@@ -41,6 +42,7 @@ def pytest_configure(config):
 _APP_IMPORT = {
     "deck": re.compile(r"^\s*(from|import)\s+lpdeck\b", re.M),
     "studio": re.compile(r"^\s*(from|import)\s+lpstudio\b", re.M),
+    "discover": re.compile(r"^\s*(from|import)\s+lpdiscover\b", re.M),
 }
 _marks_by_file = {}
 

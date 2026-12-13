@@ -22,8 +22,9 @@ lp/            the kiosk
   shot.py        headless screenshots
 lpdeck/        lp-deck, the Qt desktop player
 lpstudio/      lp-studio, the Qt style editor
+lpdiscover/    lp-discover, library credits and discovery (API + static web UI in web/)
 static/        the web UI (index.html, app.js, style.css, manifest.webmanifest, sw.js, icons/)
-deploy/        install script, service unit, deployment guide
+deploy/        install script, service unit, deployment guide; discover/ for lp-discover
 tests/
 ```
 

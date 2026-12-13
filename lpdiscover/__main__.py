@@ -1,0 +1,144 @@
+"""python -m lpdiscover [serve|scan|fetch] [--config PATH]
+
+serve   the API (a quick scan runs at start, then MusicBrainz fills in the
+        background); --web also serves the UI from this process
+scan    index the library now and print what changed (--full rereads every file)
+fetch   fetch missing MusicBrainz releases, then artist and album details
+        (MusicBrainz and Wikipedia), in the foreground, with progress
+
+serve also looks beyond the library on a thread of its own: similar artists
+from ListenBrainz and band members' other bands (lpdiscover/outside.py).
+"""
+import argparse
+import os
+import sys
+import threading
+
+from lpcore.version import get_version
+
+from lpdiscover import config as cfgmod
+from lpdiscover import info
+from lpdiscover import mb
+from lpdiscover import outside
+from lpdiscover.db import Database
+from lpdiscover.scan import scan
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+WEB_DIR = os.path.join(HERE, "web")
+
+
+def _open(cfg):
+    os.makedirs(cfg["data_dir"], exist_ok=True)
+    return Database(os.path.join(cfg["data_dir"], "discover.db"))
+
+
+def _scanner(db, cfg, full=False, progress=None):
+    if not cfg["music_path"]:
+        return None
+    covers = os.path.join(cfg["data_dir"], "covers")
+    return lambda: scan(db, cfg["music_path"], covers_dir=covers, full=full, progress=progress)
+
+
+def _client():
+    return mb.Client(version=get_version().get("release") or "dev")
+
+
+def _enricher(db, cfg, client):
+    return info.Enricher(db, client, info.Wiki(client.user_agent),
+                         os.path.join(cfg["data_dir"], "images"))
+
+
+def cmd_scan(cfg, args):
+    db = _open(cfg)
+
+    def progress(done, total):
+        if total and (done % 50 == 0 or done == total):
+            print(f"\r  {done}/{total} folders", end="", file=sys.stderr, flush=True)
+    run = _scanner(db, cfg, full=args.full, progress=progress)
+    if run is None:
+        sys.exit(f"no music_path in {cfg['config_path']}")
+    result = run()
+    print(file=sys.stderr)
+    print(f"{result['albums']} albums, {result['read']} read, {result['removed']} removed")
+
+
+def cmd_fetch(cfg, args):
+    db = _open(cfg)
+    fetcher = mb.Fetcher(db, _client())
+    print(f"{fetcher.apply_cached()} albums credited from the cache")
+    todo = fetcher.pending()
+    print(f"{len(todo)} releases to fetch (about {len(todo) * 1.1 / 60:.0f} min)")
+    for n, mbid in enumerate(todo, 1):
+        ok = fetcher.fetch_one(mbid)
+        print(f"\r  {n}/{len(todo)} {'ok ' if ok else 'ERR'} {mbid}", end="",
+              file=sys.stderr, flush=True)
+    print(file=sys.stderr)
+    if fetcher.last_error:
+        print(f"last error: {fetcher.last_error}")
+    enricher = _enricher(db, cfg, fetcher.client)
+    todo = enricher.pending()
+    print(f"{len(todo)} artists and albums to describe")
+    for n, (kind, mbid) in enumerate(todo, 1):
+        ok = enricher.fetch_one(kind, mbid)
+        print(f"\r  {n}/{len(todo)} {'ok ' if ok else 'ERR'} {kind} {mbid}", end="",
+              file=sys.stderr, flush=True)
+    print(file=sys.stderr)
+
+
+def cmd_serve(cfg, args):
+    import uvicorn
+
+    from lpdiscover.api import create_app
+    db = _open(cfg)
+    fetcher = scout = None
+    if cfg["musicbrainz"].get("fetch", True):
+        client = _client()
+        fetcher = mb.Fetcher(db, client, enricher=_enricher(db, cfg, client))
+        token = (cfg["listenbrainz"].get("token") or "").strip()
+        listenbrainz = mb.Client(version=get_version().get("release") or "dev", interval=0.5,
+                                 headers={"Authorization": f"Token {token}"} if token else None)
+        scout = outside.Scout(db, client, listenbrainz, _enricher(db, cfg, client),
+                              lb_token=bool(token))
+    run_scan = _scanner(db, cfg)
+    app = create_app(db, cfg, fetcher=fetcher, web_dir=WEB_DIR if args.web else None,
+                     scanner=run_scan, scout=scout)
+
+    def startup():
+        if run_scan:
+            try:
+                run_scan()
+            except Exception as e:
+                print(f"scan failed: {e!r}", file=sys.stderr)
+        if fetcher:
+            fetcher.start()
+        if scout:
+            scout.start()
+    threading.Thread(target=startup, name="startup", daemon=True).start()
+
+    host = args.host or cfg["host"]
+    port = args.port or int(cfg["port"])
+    print(f"lp-discover API on http://{host}:{port}/api/"
+          + (f"  (web UI at http://{host}:{port}/)" if args.web else ""), flush=True)
+    uvicorn.run(app, host=host, port=port, log_level="warning")
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(prog="lpdiscover")
+    p.add_argument("--config", help="config file (default ~/.config/lp-discover/config.yml)")
+    sub = p.add_subparsers(dest="cmd")
+    s = sub.add_parser("serve")
+    s.add_argument("--web", action="store_true", help="also serve the web UI")
+    s.add_argument("--host")
+    s.add_argument("--port", type=int)
+    sc = sub.add_parser("scan")
+    sc.add_argument("--full", action="store_true", help="reread every file")
+    sub.add_parser("fetch")
+    args = p.parse_args(argv)
+    if args.cmd is None:               # no command: serve, API only
+        args.cmd, args.web, args.host, args.port = "serve", False, None, None
+    cfg = cfgmod.load(args.config)
+    {"serve": cmd_serve, "scan": cmd_scan, "fetch": cmd_fetch}[args.cmd](cfg, args)
+
+
+if __name__ == "__main__":
+    main()
