@@ -1,0 +1,47 @@
+"""lp-discover's settings: one YAML file, every key optional.
+
+    ~/.config/lp-discover/config.yml   (or --config PATH, or LP_DISCOVER_CONFIG)
+
+    music_path: /srv/music        # the library; required for a scan
+    data_dir: ~/.local/share/lp-discover   # index, MusicBrainz cache, covers
+    host: 127.0.0.1               # what the API listens on
+    port: 8420
+    musicbrainz:
+      fetch: true                 # fill the credits cache in the background
+    listenbrainz:
+      token: ""                   # a ListenBrainz user token (listenbrainz.org/settings):
+                                  # lets recommendations start with each artist's most
+                                  # played album
+"""
+import os
+
+import yaml
+
+DEFAULTS = {
+    "music_path": "",
+    "data_dir": "~/.local/share/lp-discover",
+    "host": "127.0.0.1",
+    "port": 8420,
+    "musicbrainz": {"fetch": True},
+    "listenbrainz": {"token": ""},
+}
+
+
+def default_path():
+    return os.environ.get("LP_DISCOVER_CONFIG",
+                          os.path.expanduser("~/.config/lp-discover/config.yml"))
+
+
+def load(path=None):
+    path = path or default_path()
+    data = {}
+    if os.path.isfile(path):
+        with open(path) as f:
+            data = yaml.safe_load(f) or {}
+    cfg = {**DEFAULTS, **data}
+    cfg["musicbrainz"] = {**DEFAULTS["musicbrainz"], **(data.get("musicbrainz") or {})}
+    cfg["listenbrainz"] = {**DEFAULTS["listenbrainz"], **(data.get("listenbrainz") or {})}
+    cfg["music_path"] = os.path.expanduser(cfg["music_path"] or "")
+    cfg["data_dir"] = os.path.expanduser(cfg["data_dir"])
+    cfg["config_path"] = path
+    return cfg

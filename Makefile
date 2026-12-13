@@ -1,8 +1,8 @@
 PY := .venv/bin/python
 RUFF := .venv/bin/ruff
-SRC := lpcore lp lpdeck lpstudio main.py dev_spin.py gen_release_icon.py gen_pwa_icons.py tests
+SRC := lpcore lp lpdeck lpstudio lpdiscover main.py dev_spin.py gen_release_icon.py gen_pwa_icons.py tests
 
-.PHONY: help check lint test test-kiosk test-deck test-studio fix run deck shot shot-kiosk gammaray studio studio-shot prerender video release-assets icons
+.PHONY: help check lint test test-kiosk test-deck test-studio fix run deck shot shot-kiosk gammaray studio studio-shot prerender video release-assets icons test-discover discover discover-scan discover-fetch discover-install discover-build discover-deploy discover-ship discover-template discover-status discover-logs discover-undeploy
 
 check: lint test          ## lint + tests (run before pushing)
 
@@ -12,16 +12,19 @@ lint:                     ## ruff (rules + rationale live in ruff.toml)
 # One target per app, so a slow or broken lp-deck test never holds up the
 # kiosk. tests/conftest.py tags each test file by what it imports; the kiosk
 # group is lp plus the shared lpcore. Test scratch files go to .test-tmp/.
-test: test-kiosk test-deck test-studio  ## run every app's tests (headless)
+test: test-kiosk test-deck test-studio test-discover  ## run every app's tests (headless)
 
 test-kiosk:               ## tests for the kiosk (lp) and shared lpcore
-	$(PY) -m pytest tests/ -q -m "not deck and not studio"
+	$(PY) -m pytest tests/ -q -m "not deck and not studio and not discover"
 
 test-deck:                ## tests for lp-deck
 	$(PY) -m pytest tests/ -q -m deck
 
 test-studio:              ## tests for lp-studio
 	$(PY) -m pytest tests/ -q -m studio
+
+test-discover:            ## tests for lp-discover
+	$(PY) -m pytest tests/ -q -m discover
 
 fix:                      ## auto-fix what ruff can
 	$(RUFF) check --fix $(SRC)
@@ -34,6 +37,45 @@ deck:                     ## launch lp-deck (the desktop QML player)
 
 studio:                   ## launch lp-studio (the vinyl-style authoring tool)
 	$(PY) -m lpstudio
+
+# lp-discover reads ~/.config/lp-discover/config.yml (or CONFIG=path).
+DISCOVER := $(PY) -m lpdiscover $(if $(CONFIG),--config $(CONFIG),)
+
+discover:                 ## lp-discover API + web UI in one process, for development (CONFIG=...)
+	$(DISCOVER) serve --web $(ARGS)
+
+discover-scan:            ## index the library for lp-discover now (ARGS=--full to reread every file)
+	$(DISCOVER) scan $(ARGS)
+
+discover-fetch:           ## fetch missing MusicBrainz credits for lp-discover, with progress
+	$(DISCOVER) fetch
+
+discover-install:         ## install the lp-discover API as a systemd user service (on the music machine)
+	deploy/discover/install-service.sh
+
+# Cluster targets read deploy/discover/local.env (see local.env.example).
+DISCOVER_K8S := $(PY) deploy/discover/deploy.py
+
+discover-build:           ## build and push the lp-discover web image
+	$(DISCOVER_K8S) build
+
+discover-deploy:          ## helm upgrade lp-discover to the last built image
+	$(DISCOVER_K8S) deploy
+
+discover-ship:            ## build the lp-discover web image, then deploy it
+	$(DISCOVER_K8S) ship
+
+discover-template:        ## render lp-discover's Helm chart as deploy would
+	$(DISCOVER_K8S) template
+
+discover-status:          ## lp-discover pods, service and ingress
+	$(DISCOVER_K8S) status
+
+discover-logs:            ## lp-discover web logs (ARGS=-f to follow)
+	$(DISCOVER_K8S) logs $(ARGS)
+
+discover-undeploy:        ## remove the lp-discover release
+	$(DISCOVER_K8S) undeploy
 
 studio-shot:              ## headless screenshot of lp-studio → /tmp/lpstudio.png (ARGS=...)
 	$(PY) -m lpstudio.shot /tmp/lpstudio.png $(ARGS)

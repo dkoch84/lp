@@ -1,0 +1,6 @@
+apiVersion: v2
+name: lp-discover
+description: lp-discover web UI (nginx serving the UI and forwarding /api/ to the lp-discover API)
+type: application
+version: 0.1.0
+appVersion: "0.1.0"

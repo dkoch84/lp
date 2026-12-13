@@ -1,0 +1,16 @@
+# lp-discover API as a systemd user service, on the machine with the music.
+# `make discover-install` copies this to ~/.config/systemd/user/ with
+# @CHECKOUT@ set to the lp checkout it was run from. Settings are in
+# ~/.config/lp-discover/config.yml.
+[Unit]
+Description=lp-discover API (library credits and discovery)
+After=network-online.target
+
+[Service]
+WorkingDirectory=@CHECKOUT@
+ExecStart=@CHECKOUT@/.venv/bin/python -m lpdiscover serve
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=default.target
