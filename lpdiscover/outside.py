@@ -31,6 +31,7 @@ Everything fetched lands in mb_cache under its own kind:
 """
 import json
 import math
+import re
 import threading
 import time
 
@@ -71,12 +72,13 @@ def rating_factor(rating):
 def artist_ratings(db):
     """{library artist mbid: mean rating of their rated albums}."""
     sums = {}
-    for mbids, rating in db.con.execute(
-            f"SELECT a.artist_mbids, r.rating FROM albums a JOIN ratings r ON r.key = {RATING_KEY}"):
-        ids = mbids.split()
-        if ids:
-            total, n = sums.get(ids[0], (0, 0))
-            sums[ids[0]] = (total + rating, n + 1)
+    artists = album_artists(db)
+    for album_id, rating in db.con.execute(
+            f"SELECT a.id, r.rating FROM albums a JOIN ratings r ON r.key = {RATING_KEY}"):
+        mbid = artists.get(album_id, (None,))[0]
+        if mbid:
+            total, n = sums.get(mbid, (0, 0))
+            sums[mbid] = (total + rating, n + 1)
     return {k: total / n for k, (total, n) in sums.items()}
 
 
@@ -120,15 +122,47 @@ def store(db, kind, mbid, status, data):
     mb.store(db, kind, mbid, status, data)
 
 
-def library_artists(db):
-    """{mbid: (name, albums)} for the album artists the library knows by id."""
+def norm(name):
+    """A name to compare by: case, spaces and punctuation aside."""
+    return re.sub(r"[\W_]+", "", (name or "").casefold())
+
+
+def album_artists(db):
+    """{album id: (artist mbid or None, artist name)}. An album whose tags
+    carry no artist id gets the id another album by the same name carries,
+    else the one your listens of that name were matched to (the most
+    common, when they disagree)."""
+    rows = db.con.execute("SELECT id, artist, artist_mbids FROM albums").fetchall()
+    known = {}
+    for r in rows:
+        ids = r["artist_mbids"].split()
+        if ids:
+            known.setdefault(norm(r["artist"]), ids[0])
+    heard = {}
+    for artist, ids, n in db.con.execute(
+            "SELECT artist, artist_mbids, COUNT(*) FROM listens WHERE artist_mbids != '' "
+            "AND instr(artist_mbids, ' ') = 0 GROUP BY artist, artist_mbids"):
+        key = norm(artist)
+        if n > heard.get(key, (None, 0))[1]:
+            heard[key] = (ids, n)
     out = {}
-    for mbids, artist in db.con.execute("SELECT artist_mbids, artist FROM albums"):
-        ids = mbids.split()
-        if not ids or ids[0] == VARIOUS:
+    for r in rows:
+        ids = r["artist_mbids"].split()
+        key = norm(r["artist"])
+        mbid = ids[0] if ids else known.get(key) or heard.get(key, (None,))[0]
+        out[r["id"]] = (mbid, r["artist"])
+    return out
+
+
+def library_artists(db):
+    """{mbid: (name, albums)} for the album artists the library knows by id
+    (their own, or one album_artists found for them)."""
+    out = {}
+    for mbid, artist in album_artists(db).values():
+        if not mbid or mbid == VARIOUS:
             continue
-        name, n = out.get(ids[0], (artist, 0))
-        out[ids[0]] = (name, n + 1)
+        name, n = out.get(mbid, (artist, 0))
+        out[mbid] = (name, n + 1)
     return out
 
 
@@ -151,7 +185,8 @@ def candidates(db):
     listeners, because: [library mbid], members: [{member, band}]}]. match
     is how well they fit; score is match held back by fame_factor."""
     lib = library_artists(db)
-    lib_names = {name.lower() for name, _ in lib.values()}
+    # every album artist's name, ids or not: what you have is never suggested
+    lib_names = {norm(a) for (a,) in db.con.execute("SELECT DISTINCT artist FROM albums")}
     heard = listens.plays(db, lib)
     rated = artist_ratings(db)
     out = {}
@@ -161,14 +196,16 @@ def candidates(db):
         base = 1 + math.log(lib[ref][1]) if heard is None else listens.weight(heard.get(ref))
         return base * rating_factor(rated.get(ref))
 
-    def add(mbid, name, weight, because=None, member=None, show=None):
-        if mbid in lib or mbid == VARIOUS or name.lower() in lib_names:
+    def add(mbid, name, weight, because=None, member=None, show=None, kind=None):
+        if mbid in lib or mbid == VARIOUS or norm(name) in lib_names:
             return
         c = out.setdefault(mbid, {"mbid": mbid, "name": name, "score": 0.0,
-                                  "because": {}, "members": [], "shows": []})
+                                  "because": {}, "members": [], "shows": [], "sources": {}})
         c["score"] += weight
         if because:
             c["because"][because] = c["because"].get(because, 0) + weight
+            got = c["sources"].setdefault(because, {})
+            got[kind] = got.get(kind, 0) + weight
         if member:
             c["members"].append(member)
         if show:
@@ -183,14 +220,14 @@ def candidates(db):
         held = counts(ref)
         for r in rows:
             add(r["artist_mbid"], r.get("name") or "", (r.get("score") or 0) / top * held,
-                because=ref)
+                because=ref, kind="similar")
 
     rels = load_kind(db, "artist-rels")
     for band in lib:
         for person, person_name in _members(rels.get(band, {})):
             for other, other_name in _bands(rels.get(person, {})):
                 if other != band:
-                    add(other, other_name, MEMBER_WEIGHT * counts(band), because=band,
+                    add(other, other_name, MEMBER_WEIGHT * counts(band), because=band, kind="member",
                         member={"key": person, "name": person_name,
                                 "of": {"key": band, "name": lib[band][0]}})
 
@@ -210,7 +247,8 @@ def candidates(db):
                     _, total, shows = billed.get(mbid, (name, 0.0, []))
                     billed[mbid] = (name, total + weight, shows + [show])
         for mbid, (name, total, shows) in billed.items():
-            add(mbid, name, tour_weight(total) * counts(ref), because=ref)
+            kind = "tour" if any(sh["small"] for sh in shows) else "festival"
+            add(mbid, name, tour_weight(total) * counts(ref), because=ref, kind=kind)
             for show in shows:
                 add(mbid, name, 0, show=show)
 
@@ -279,6 +317,7 @@ class Scout:
         self.stage = None
         self.done = self.total = 0
         self.last_error = None
+        self._wanted = set()           # asked for by a page: details first
         self._stop = threading.Event()
         self._wake = threading.Event()
         self._thread = None
@@ -368,6 +407,7 @@ class Scout:
             self.stage, self.done, self.total = "listeners", 0, len(missing)
             self._popularity(missing)
         best = [c["mbid"] for c in candidates(self.db)[:self.describe]]
+        best += sorted(self._wanted - set(best))
         described = self._have("artist", table="info")
         have = self._have("rg-browse")
         todo = [m for m in best if m not in described or m not in have]
@@ -401,6 +441,14 @@ class Scout:
 
     def wake(self):
         self._wake.set()
+
+    def want(self, mbids):
+        """Fetch details and albums for these candidates soon (a page is
+        waiting for them), whatever their rank."""
+        new = set(mbids) - self._wanted
+        if new:
+            self._wanted |= new
+            self.wake()
 
     def stop(self):
         self._stop.set()

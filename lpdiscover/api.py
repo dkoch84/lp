@@ -58,6 +58,9 @@ FACETS = ("genre", "decade", "label", "type", "media")
 
 
 CAA = "https://coverartarchive.org/release-group/{}/front-250"
+# For "albums like this one": how much each kind of tie to its artist says
+# about the sound. A side project often sounds like something else.
+SOUNDS_LIKE = {"similar": 1.0, "tour": 0.7, "member": 0.3, "festival": 0.25}
 LESSER = 25000          # listeners on ListenBrainz below which an artist counts as lesser known
 
 # Where to hear someone, by the host of a MusicBrainz URL relation.
@@ -694,6 +697,17 @@ def create_app(db, cfg=None, fetcher=None, web_dir=None, scanner=None, scout=Non
 
     # ---------- beyond the library (lpdiscover/outside.py) ----------
 
+    cand_cache = {"list": None, "at": 0.0}
+    cand_lock = threading.Lock()
+
+    def candidates():
+        """outside.candidates, worked out at most once a minute: every
+        album page asks for them."""
+        with cand_lock:
+            if cand_cache["list"] is None or time.monotonic() - cand_cache["at"] > 60:
+                cand_cache.update(list=outside.candidates(db), at=time.monotonic())
+            return cand_cache["list"]
+
     def outside_cards(cands):
         """Candidates as the UI lists them, with what has been fetched."""
         ids = [c["mbid"] for c in cands]
@@ -727,7 +741,7 @@ def create_app(db, cfg=None, fetcher=None, web_dir=None, scanner=None, scout=Non
         """Artists to try, best first. lesser: fewer than LESSER listeners
         on ListenBrainz; source: 'members' for band members' other bands,
         'shows' for acts that shared a small bill with a library artist."""
-        cands = outside.candidates(db)
+        cands = candidates()
         if source == "members":
             cands = [c for c in cands if c["members"]]
         elif source == "shows":
@@ -744,11 +758,67 @@ def create_app(db, cfg=None, fetcher=None, web_dir=None, scanner=None, scout=Non
         return {"artists": cards[:limit], "genres": [g for g, _ in genres.most_common(24)],
                 "candidates": len(cands)}
 
+    @app.get("/api/albums/{album_id}/beyond")
+    def beyond(album_id: int, limit: int = 12):
+        """Albums outside the library for someone who likes this one: the
+        best album of each artist that came up through this album's
+        artist (similar, toured with, a member's other band), ranked by
+        that link, held back by fame and lifted by genres in common with
+        this album. Artists not fetched yet are handed to the scout, and
+        pending says how many."""
+        a = _album_row(album_id)
+        mbid = outside.album_artists(db).get(album_id, (None,))[0]
+        if not mbid:
+            return {"albums": [], "pending": 0}
+        rg = db.con.execute(f"SELECT {RELEASE_GROUP} FROM albums a WHERE a.id=?",
+                            (album_id,)).fetchone()[0]
+        mine = set((info.load(db, "release-group", [rg]).get(rg) or {}).get("genres")
+                   or _tag_genres(a["genre"]))
+        def link(c):
+            """How strongly c is tied to this artist, by how much each kind
+            of tie says about how an album sounds."""
+            got = c["sources"].get(mbid, {})
+            return sum(w * SOUNDS_LIKE.get(kind, 1) for kind, w in got.items())
+        linked = sorted((c for c in candidates() if mbid in c["sources"]),
+                        key=lambda c: -link(c) * outside.fame_factor(c["listeners"]) ** 0.5)
+        linked = linked[:max(limit * 4, 40)]
+        out, waiting = [], []
+        for c, card in zip(linked, outside_cards(linked)):
+            if not card["start"]:
+                if not card["described"] or not card["albums"]:
+                    waiting.append(c["mbid"])
+                continue
+            shared = mine & set(card["genres"])
+            if mine and card["genres"]:
+                fit = 0.3 + len(shared) / len(mine)      # nothing in common: a third
+            else:
+                fit = 0.65                               # unknown either side: halfway
+            # fame holds back less than in For you: the sound matters most here
+            score = link(c) * outside.fame_factor(card["listeners"]) ** 0.5 * fit
+            got = c["sources"][mbid]
+            strongest = max(got, key=lambda k: got[k] * SOUNDS_LIKE.get(k, 1))
+            member = next((m for m in c["members"] if m["of"]["key"] == mbid), None)
+            if strongest == "member" and member:
+                why = f"{member['name']} of {member['of']['name']}"
+            elif strongest == "tour":
+                why = f"Toured with {a['artist']}"
+            elif strongest == "festival":
+                why = f"Shared a bill with {a['artist']}"
+            else:
+                why = f"Like {a['artist']}"
+            out.append({"score": score, "mbid": c["mbid"], "artist": card["name"],
+                        "album": card["start"], "why": why, "shared": sorted(shared),
+                        "listeners": card["listeners"]})
+        out.sort(key=lambda x: -x["score"])
+        if waiting and scout is not None and hasattr(scout, "want"):
+            scout.want(waiting[:limit * 2])
+        return {"albums": out[:limit], "pending": len(waiting)}
+
     @app.get("/api/outside/{mbid}")
     def outside_artist(mbid: str):
         """One artist from beyond the library: who they are, why they came
         up, their albums and where to hear them."""
-        cand = next((c for c in outside.candidates(db) if c["mbid"] == mbid), None)
+        cand = next((c for c in candidates() if c["mbid"] == mbid), None)
         cand = cand or {"mbid": mbid, "name": "", "because": [], "members": [], "shows": []}
         card = outside_cards([cand])[0]
         if not card["described"] and not card["albums"]:

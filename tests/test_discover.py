@@ -710,3 +710,54 @@ def test_ratings_weigh_artists_up_and_down(db):
     assert outside.artist_ratings(db) == {played: 10, TOOLISH: 1}
     assert [c["name"] for c in outside.candidates(db)] == ["Like Played", "Like Toolish"]
     assert outside.rating_factor(5) == 1 and outside.rating_factor(10) == 4
+
+
+def test_an_artist_you_have_is_never_suggested_even_without_ids(db):
+    from lpdiscover import mb, outside
+    _outside_library(db)
+    tides = "99999999-0000-0000-0000-000000000001"
+    db.con.execute("INSERT INTO albums (id, path, title, artist) "
+                   "VALUES (9, '/m/9', 'Empire Theory', 'Tides Of Man')")
+    db.con.commit()
+    mb.store(db, "lb-similar", TOOLISH, 200, [
+        {"artist_mbid": tides, "name": "Tides of Man", "score": 900},
+        {"artist_mbid": SIMILAR_BAND, "name": "Similar Band", "score": 800}])
+    assert "Tides of Man" not in [c["name"] for c in outside.candidates(db)]
+
+
+def test_an_album_without_ids_takes_its_artist_from_your_listens(db):
+    from lpdiscover import outside
+    tides = "99999999-0000-0000-0000-000000000001"
+    db.con.execute("INSERT INTO albums (id, path, title, artist) "
+                   "VALUES (9, '/m/9', 'Empire Theory', 'Tides Of Man')")
+    db.con.executemany("INSERT INTO listens VALUES (?, ?, ?, 'Tides of Man')",
+                       [(i, f"r{i}", tides) for i in range(3)])
+    db.con.commit()
+    assert outside.library_artists(db) == {tides: ("Tides Of Man", 1)}
+
+
+def test_an_album_page_suggests_albums_beyond_the_library(db):
+    import json
+    import time
+    from fastapi.testclient import TestClient
+    from lpdiscover import mb
+    from lpdiscover.api import create_app
+    _outside_library(db)
+    db.con.execute("INSERT INTO info (kind, mbid, status, data, image, fetched_at) "
+                   "VALUES ('artist', ?, 200, ?, '', ?)",
+                   (SIMILAR_BAND, json.dumps({"name": "Similar Band", "genres": ["rock"]}), time.time()))
+    db.con.commit()
+    mb.store(db, "rg-browse", SIMILAR_BAND, 200, {"release-groups": [
+        {"id": "11111111-2222-3333-4444-555555555555", "title": "Big One",
+         "primary-type": "Album", "first-release-date": "2005", "rating": {"votes-count": 4}}]})
+
+    class Scout:
+        wanted = []
+
+        def want(self, mbids):
+            self.wanted += mbids
+    scout = Scout()
+    d = TestClient(create_app(db, scout=scout)).get("/api/albums/1/beyond").json()
+    assert [(x["artist"], x["album"]["title"], x["why"]) for x in d["albums"]] == [
+        ("Similar Band", "Big One", "Like Toolish")]
+    assert d["pending"] == 1 and scout.wanted == [SIDE_PROJECT]   # not fetched yet

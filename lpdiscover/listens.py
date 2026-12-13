@@ -65,13 +65,14 @@ def plays(db, lib, now=None):
     HALF_LIFE. lib is {mbid: (name, ...)}; a listen without ids is matched
     by artist name. None when no listens are held at all."""
     now = now or time.time()
-    by_name = {v[0].lower(): k for k, v in lib.items()}
+    from lpdiscover.outside import norm
+    by_name = {norm(v[0]): k for k, v in lib.items()}
     out, any_rows = {}, False
     for at, ids, artist in db.con.execute("SELECT listened_at, artist_mbids, artist FROM listens"):
         any_rows = True
         hits = [i for i in ids.split() if i in lib]
-        if not hits and artist.lower() in by_name:
-            hits = [by_name[artist.lower()]]
+        if not hits and norm(artist) in by_name:
+            hits = [by_name[norm(artist)]]
         fade = 0.5 ** (max(now - at, 0) / HALF_LIFE)
         for h in hits:
             recent, total = out.get(h, (0.0, 0))

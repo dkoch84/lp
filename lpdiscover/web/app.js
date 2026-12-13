@@ -551,12 +551,39 @@ async function pageAlbum(id) {
         el('div', {class: 'facts-card'}, el('dl', {}, factRows.flatMap(([k, v]) => [el('dt', {}, k), el('dd', {}, v)]))),
         el('h3', {}, 'Tracks'), el('ol', {class: 'tracks'}, a.tracklist.map((t) => trackItem(t, a.artist))))),
     rel.more.length ? section(`More by ${a.artist}`, row(rel.more.map((x) => albumTile(x, x.year))), {more: personHref(a.artist_key), moreText: 'Artist'}) : null,
+    beyondRow(a),
     rel.connections.length ? section('Connections', row(rel.connections.map((x) => {
       const t = albumTile(x);
       t.append(el('div', {class: 'via', title: x.via.join(', ')}, `via ${x.via.slice(0, 2).join(', ')}${x.via.length > 2 ? ` +${x.via.length - 2}` : ''}`));
       return t;
     }))) : null,
   ];
+}
+
+// Albums outside the library for someone who likes this one. Loads after
+// the page; while the scout is still fetching some, it asks again a little later.
+function beyondRow(a) {
+  const slot = el('div', {});
+  let tries = 0;
+  const load = async () => {
+    let d;
+    try { d = await api(`albums/${a.id}/beyond`); } catch { return; }
+    if (!slot.isConnected && tries) return;
+    if (d.albums.length) {
+      slot.replaceChildren(section('Beyond your library', row(d.albums.map((x) => {
+        const cover = img(rgCoverUrl(x.album.id));
+        const art = el('div', {class: 'art'}, cover);
+        cover.addEventListener('error', () => art.append(noArt(x.album.title)));
+        return el('a', {class: 'tile', href: outsideHref(x.mbid)}, art,
+          el('div', {class: 't', title: x.album.title}, x.album.title),
+          el('div', {class: 'a'}, [x.artist, x.album.year].filter(Boolean).join(' · ')),
+          el('div', {class: 'via', title: x.why}, x.why));
+      }))));
+    }
+    if (d.pending && d.albums.length < 12 && tries++ < 6) setTimeout(load, 20000);
+  };
+  load();
+  return slot;
 }
 
 // Someone with no photo: their records, four up, with their initials over them.
