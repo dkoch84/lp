@@ -458,6 +458,69 @@ main {
   transition: background 0.15s, color 0.15s;
 }
 
+.rating { display: flex; align-items: center; gap: 12px; margin-top: 16px; flex-wrap: wrap; }
+
+.rating-label {
+  font-size: 0.72rem;
+  font-weight: 650;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--hero-soft);
+  min-width: 3.4em;
+}
+
+.rating-scale {
+  display: flex;
+  gap: 3px;
+  padding: 3px;
+  border-radius: 10px;
+  background: rgba(var(--bg-rgb), 0.35);
+  backdrop-filter: blur(8px);
+}
+
+.rating-scale button {
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: none;
+  border-radius: 7px;
+  background: none;
+  color: var(--hero-soft);
+  font: inherit;
+  font-size: 0.78rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+
+@media (hover: hover) {
+  .rating-scale button:hover { background: rgba(var(--bg-rgb), 0.55); color: var(--hero-text); }
+}
+
+.rating-scale button.fill { background: color-mix(in srgb, var(--accent) 28%, transparent); color: var(--hero-text); }
+
+.rating-scale button.on { background: var(--accent); color: #fff; }
+
+.tile .art .rated {
+  position: absolute;
+  right: 7px;
+  bottom: 7px;
+  z-index: 2;
+  min-width: 24px;
+  height: 22px;
+  padding: 0 6px;
+  display: grid;
+  place-items: center;
+  border-radius: 7px;
+  background: rgba(var(--bg-rgb), 0.72);
+  backdrop-filter: blur(6px);
+  color: var(--text);
+  font-size: 0.74rem;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
 .hero .chip { background: rgba(var(--bg-rgb), 0.35); backdrop-filter: blur(8px); color: var(--hero-text); }
 
 a.chip:hover { background: var(--raise-2); color: var(--text); }
@@ -1224,6 +1287,8 @@ a.tag:hover { background: var(--raise-3); color: var(--text); }
     background: var(--side);
   }
   .hero .chips .chip:nth-child(n + 5) { display: none; }
+  .rating-scale { gap: 1px; }
+  .rating-scale button { width: 24px; height: 28px; }
   body::before {
     content: "";
     position: fixed;

@@ -18,6 +18,13 @@ async function api(path) {
   return res.json();
 }
 
+async function send(method, path, body) {
+  const res = await fetch(`api/${path}`, {method, headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify(body)});
+  if (!res.ok) throw new Error(`${res.status}`);
+  return res.json();
+}
+
 async function allAlbums() {
   if (!albumsCache) albumsCache = await api('albums');
   return albumsCache;
@@ -166,7 +173,8 @@ function tintFrom(url, target) {
 
 function albumTile(a, caption, above) {
   return el('a', {class: 'tile', href: albumHref(a.id)},
-    el('div', {class: 'art'}, a.has_cover ? img(coverUrl(a.id)) : noArt(a.title)),
+    el('div', {class: 'art'}, a.has_cover ? img(coverUrl(a.id)) : noArt(a.title),
+      a.rating != null ? el('span', {class: 'rated', title: `Rated ${a.rating}/10`}, a.rating) : null),
     above ? el('div', {class: 'when'}, above) : null,
     el('div', {class: 't', title: a.title}, a.title),
     el('div', {class: 'a'}, caption !== undefined ? caption : [a.artist, a.year].filter(Boolean).join(' · ')));
@@ -370,7 +378,7 @@ async function pageAlbums(params) {
         el('h1', {}, title)),
       el('span', {class: 'sub'}, plural(albums.length, 'album'))),
     el('div', {class: 'focus-bar'}, toggle, active,
-      el('div', {class: 'tabs sort'}, tab('artist', 'Artist'), tab('year', 'Year'), tab('added', 'Added'), tab('title', 'Title'))),
+      el('div', {class: 'tabs sort'}, tab('artist', 'Artist'), tab('year', 'Year'), tab('added', 'Added'), tab('title', 'Title'), tab('rating', 'Rating'))),
     panel,
     el('section', {class: 'section', style: {marginTop: '28px'}},
       el('div', {class: 'grid'}, albums.map((a) => albumTile(a)))),
@@ -466,6 +474,34 @@ function trackItem(t, albumArtist) {
   return li;
 }
 
+// Your rating of an album, 0 to 10: tap a number to rate, the same one again
+// to take it back. It weighs that artist up or down in Discover.
+function ratingControl(a) {
+  const wrap = el('div', {class: 'rating', role: 'group', 'aria-label': 'Your rating'});
+  const draw = () => wrap.replaceChildren(
+    el('span', {class: 'rating-label'}, a.rating == null ? 'Rate' : 'Rated'),
+    el('div', {class: 'rating-scale'}, Array.from({length: 11}, (_, n) => el('button', {
+      type: 'button',
+      class: [a.rating != null && n <= a.rating ? 'fill' : '', n === a.rating ? 'on' : ''].join(' ').trim() || null,
+      'aria-pressed': String(n === a.rating),
+      title: n === a.rating ? 'Take the rating back' : `${n} out of 10`,
+      onclick: async () => {
+        const before = a.rating;
+        a.rating = n === a.rating ? null : n;
+        draw();
+        try {
+          await send('PUT', `albums/${a.id}/rating`, {rating: a.rating});
+          albumsCache = null;
+        } catch {
+          a.rating = before;
+          draw();
+        }
+      },
+    }, n))));
+  draw();
+  return wrap;
+}
+
 async function pageAlbum(id) {
   const [a, rel] = await Promise.all([api(`albums/${id}`), api(`albums/${id}/related`)]);
   const year = (a.first_release || a.original_date || a.date || '').slice(0, 4);
@@ -480,6 +516,7 @@ async function pageAlbum(id) {
           a.label ? el('a', {href: albumsHref({label: a.label})}, a.label) : null,
           el('span', {}, `${plural(a.tracks, 'track')}, ${duration(a.duration)}`),
           a.genres.length ? el('span', {}, a.genres.slice(0, 3).join(', ')) : null),
+        ratingControl(a),
         a.cast.length ? el('div', {class: 'chips'}, a.cast.slice(0, 7).map((p) =>
           el('a', {class: 'chip', href: personHref(p.key)}, p.person,
             el('span', {class: 'n'}, p.does[0])))) : null)));

@@ -450,9 +450,9 @@ def _outside_library(db):
 def test_candidates_leave_out_the_library_and_add_up_reasons(db):
     from lpdiscover import outside
     _outside_library(db)
-    cands = outside.candidates(db)
-    assert [c["name"] for c in cands] == ["Similar Band", "Side Project"]
-    side = cands[1]
+    cands = {c["name"]: c for c in outside.candidates(db)}
+    assert set(cands) == {"Similar Band", "Side Project"}
+    side = cands["Side Project"]
     assert side["because"] == [TOOLISH]
     assert side["members"] == [{"key": SINGER, "name": "Sam Singer",
                                 "of": {"key": TOOLISH, "name": "Toolish"}}]
@@ -478,7 +478,7 @@ def test_listen_links_prefer_the_artists_own_pages():
         {"type": "official homepage", "url": {"resource": "https://ab.example/"}}]})
     assert [(x["name"], x["url"]) for x in links][:3] == [
         ("Bandcamp", "https://ab.bandcamp.com/"), ("Website", "https://ab.example/"),
-        ("YouTube", "https://www.youtube.com/results?search_query=A%20B")]
+        ("YouTube", "https://www.youtube.com/results?search_query=A%20B%20band")]
 
 
 def test_scout_fetches_sources_then_details(db):
@@ -585,3 +585,128 @@ def test_a_scan_wakes_the_scout(db):
             break
         time.sleep(0.02)
     assert scout.woken == 1
+
+
+def _listen(at, mbid, artist, track="t"):
+    return {"listened_at": at, "track_metadata": {
+        "artist_name": artist, "track_name": track,
+        "mbid_mapping": {"artist_mbids": [mbid] if mbid else [], "recording_mbid": f"r{at}"}}}
+
+
+def test_listens_sync_fetches_everything_once_then_only_whats_new(db):
+    from lpdiscover import listens
+
+    class LB:
+        def __init__(self, held):
+            self.held, self.urls = held, []
+
+        def fetch(self, url, body=None):
+            self.urls.append(url)
+            if "validate" in url:
+                return 200, {"valid": True, "user_name": "me"}
+            max_ts = int(url.split("max_ts=")[1]) if "max_ts=" in url else 10 ** 12
+            page = sorted((x for x in self.held if x["listened_at"] < max_ts),
+                          key=lambda x: -x["listened_at"])[:1000]
+            return 200, {"payload": {"listens": page}}
+    held = [_listen(t, TOOLISH, "Toolish") for t in range(1, 2501)]
+    lb = LB(held)
+    assert listens.sync(db, lb) == 2500
+    assert sum("listens?" in u for u in lb.urls) == 4      # three full pages, one empty
+    lb.held = held + [_listen(3000, TOOLISH, "Toolish")]
+    lb.urls = []
+    assert listens.sync(db, lb) == 1
+    assert len(lb.urls) == 1 and db.get_meta("listenbrainz_user") == "me"
+
+
+def _two_artists(db, now):
+    """Toolish (3 albums, never played) and Played (1 album) each point at
+    one similar band."""
+    from lpdiscover import mb
+    played = "88888888-0000-0000-0000-000000000001"
+    for i, (artist, mbid) in enumerate([("Toolish", TOOLISH)] * 3 + [("Played", played)]):
+        db.con.execute("INSERT INTO albums (id, path, title, artist, artist_mbids) "
+                       "VALUES (?, ?, ?, ?, ?)", (i + 1, f"/m/{i}", f"R{i}", artist, mbid))
+    db.con.commit()
+    mb.store(db, "lb-similar", TOOLISH, 200, [{"artist_mbid": SIMILAR_BAND, "name": "Like Toolish",
+                                               "score": 1}])
+    mb.store(db, "lb-similar", played, 200, [{"artist_mbid": SIDE_PROJECT, "name": "Like Played",
+                                              "score": 1}])
+    return played
+
+
+def test_what_you_play_outweighs_what_you_hold(db):
+    import time
+    from lpdiscover import outside
+    now = time.time()
+    played = _two_artists(db, now)
+    assert [c["name"] for c in outside.candidates(db)] == ["Like Toolish", "Like Played"]
+    db.con.executemany("INSERT INTO listens VALUES (?, ?, ?, ?)",
+                       [(int(now) - i * 3600, f"r{i}", "", "played") for i in range(20)])
+    db.con.commit()                       # no ids: matched by name, case aside
+    cands = outside.candidates(db)
+    assert [c["name"] for c in cands] == ["Like Played", "Like Toolish"]
+    assert cands[0]["because"] == [played]
+
+
+def test_lately_beats_long_ago(db):
+    import time
+    from lpdiscover import outside
+    now = time.time()
+    played = _two_artists(db, now)
+    years = 3 * 365 * 86400
+    rows = [(int(now) - years - i, f"a{i}", TOOLISH, "Toolish") for i in range(300)]
+    rows += [(int(now) - 20 * 86400 - i, f"b{i}", played, "Played") for i in range(30)]
+    db.con.executemany("INSERT INTO listens VALUES (?, ?, ?, ?)", rows)
+    db.con.commit()
+    assert outside.candidates(db)[0]["name"] == "Like Played"
+
+
+def test_a_long_tour_together_has_diminishing_returns(db):
+    from lpdiscover import mb, outside
+    _outside_library(db)
+    opener = "55555555-0000-0000-0000-00000000000e"
+    me = {"target-type": "artist", "artist": {"id": TOOLISH, "name": "Toolish"}}
+    them = {"target-type": "artist", "artist": {"id": opener, "name": "Opener"}}
+    mb.store(db, "events", TOOLISH, 200, {"events": [
+        {"name": f"Toolish tour {i}", "type": "Concert", "relations": [me, them]} for i in range(30)]})
+    opener_score = {c["name"]: c for c in outside.candidates(db)}["Opener"]
+    assert len(opener_score["shows"]) == 30
+    assert 2 * outside.SHOW_WEIGHT < outside.tour_weight(30 * outside.SHOW_WEIGHT) < 3 * outside.SHOW_WEIGHT
+
+
+def test_rating_an_album_survives_a_rescan_and_sorts(db):
+    from fastapi.testclient import TestClient
+    from lpdiscover.api import create_app
+    for i, rg in ((1, "rg-one"), (2, "")):
+        db.con.execute("INSERT INTO albums (id, path, title, artist, releasegroup_mbid) "
+                       "VALUES (?, ?, ?, 'A', ?)", (i, f"/m/{i}", f"R{i}", rg))
+    db.con.commit()
+    c = TestClient(create_app(db))
+    assert c.put("/api/albums/2/rating", json={"rating": 9}).json() == {"rating": 9}
+    assert c.put("/api/albums/1/rating", json={"rating": 4}).status_code == 200
+    for bad in (11, -1, 7.5, "8", True):
+        assert c.put("/api/albums/1/rating", json={"rating": bad}).status_code == 422
+    assert c.put("/api/albums/9/rating", json={"rating": 3}).status_code == 404
+    assert [a["rating"] for a in c.get("/api/albums", params={"sort": "rating"}).json()] == [9, 4]
+    # a rescan that gives album 1 a new id (same release group) keeps its rating
+    db.con.execute("DELETE FROM albums WHERE id=1")
+    db.con.execute("INSERT INTO albums (id, path, title, artist, releasegroup_mbid) "
+                   "VALUES (5, '/moved/1', 'R1', 'A', 'rg-one')")
+    db.con.commit()
+    assert c.get("/api/albums/5").json()["rating"] == 4
+    c.put("/api/albums/5/rating", json={"rating": None})
+    assert c.get("/api/albums/5").json()["rating"] is None
+
+
+def test_ratings_weigh_artists_up_and_down(db):
+    import time
+    from lpdiscover import outside
+    now = time.time()
+    played = _two_artists(db, now)
+    assert [c["name"] for c in outside.candidates(db)] == ["Like Toolish", "Like Played"]
+    db.con.execute("INSERT INTO ratings VALUES ('path:/m/3', 10, 0)")     # Played's album
+    db.con.execute("INSERT INTO ratings VALUES ('path:/m/0', 1, 0)")      # one of Toolish's
+    db.con.commit()
+    assert outside.artist_ratings(db) == {played: 10, TOOLISH: 1}
+    assert [c["name"] for c in outside.candidates(db)] == ["Like Played", "Like Toolish"]
+    assert outside.rating_factor(5) == 1 and outside.rating_factor(10) == 4
