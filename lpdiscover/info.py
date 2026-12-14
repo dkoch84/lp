@@ -229,6 +229,14 @@ class Enricher:
                 if image:
                     fields["image_source"] = ("https://commons.wikimedia.org/wiki/File:"
                                               + urllib.parse.quote(picture.replace(" ", "_")))
+            if kind == "artist" and not image:
+                # no photo on Wikipedia: keep one found on Bandcamp (lpdiscover/vibe.py)
+                found = mb.cached(self.db, "bc-photo", mbid)
+                name = f"{mbid}.bandcamp.jpg"
+                if found and found[0] == 200 and os.path.isfile(
+                        os.path.join(self.images_dir, "artist", name)):
+                    image = name
+                    fields["image_source"] = (found[1] or {}).get("page", "")
         else:
             self.last_error = f"{kind} {mbid}: HTTP {status}"
         with self.db.con:

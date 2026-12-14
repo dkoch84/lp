@@ -7,7 +7,9 @@ fetch   fetch missing MusicBrainz releases, then artist and album details
         (MusicBrainz and Wikipedia), in the foreground, with progress
 
 serve also looks beyond the library on a thread of its own: similar artists
-from ListenBrainz and band members' other bands (lpdiscover/outside.py).
+from ListenBrainz and band members' other bands (lpdiscover/outside.py); and,
+with requirements-vibe.txt installed, hears albums to match them by sound
+(lpdiscover/vibe.py) on another.
 """
 import argparse
 import os
@@ -20,6 +22,8 @@ from lpdiscover import config as cfgmod
 from lpdiscover import info
 from lpdiscover import mb
 from lpdiscover import outside
+from lpdiscover import thumbs
+from lpdiscover import vibe
 from lpdiscover.db import Database
 from lpdiscover.scan import scan
 
@@ -46,6 +50,35 @@ def _client():
 def _enricher(db, cfg, client):
     return info.Enricher(db, client, info.Wiki(client.user_agent),
                          os.path.join(cfg["data_dir"], "images"))
+
+
+def fill_covers(db, cfg):
+    """A cover from the Cover Art Archive for albums whose folder and tags
+    have none (by release, else release group); how many were found."""
+    rows = db.con.execute("SELECT id, release_mbid, releasegroup_mbid FROM albums "
+                          "WHERE (cover_path IS NULL OR cover_path = '') "
+                          "AND (release_mbid != '' OR releasegroup_mbid != '')").fetchall()
+    if not rows:
+        return 0
+    fetcher = info.Wiki(mb.USER_AGENT.format(version=get_version().get("release") or "dev"))
+    folder = os.path.join(cfg["data_dir"], "covers")
+    os.makedirs(folder, exist_ok=True)
+    found = 0
+    for r in rows:
+        for kind, mbid in (("release", r["release_mbid"]), ("release-group", r["releasegroup_mbid"])):
+            if not mbid:
+                continue
+            ctype, body = fetcher._fetch(f"https://coverartarchive.org/{kind}/{mbid}/front-500",
+                                         accept="image/*")
+            if body and (ctype or "").startswith("image/"):
+                path = os.path.join(folder, f"caa-{r['id']}.jpg")
+                with open(path, "wb") as f:
+                    f.write(body)
+                with db.con:
+                    db.con.execute("UPDATE albums SET cover_path=? WHERE id=?", (path, r["id"]))
+                found += 1
+                break
+    return found
 
 
 def cmd_scan(cfg, args):
@@ -99,9 +132,21 @@ def cmd_serve(cfg, args):
                                  headers={"Authorization": f"Token {token}"} if token else None)
         scout = outside.Scout(db, client, listenbrainz, _enricher(db, cfg, client),
                               lb_token=bool(token))
+    vibes = None
+    if cfg["vibe"].get("enabled", True):
+        if vibe.available():
+            v = cfg["vibe"]
+            bandcamp = vibe.Bandcamp(mb.USER_AGENT.format(
+                version=get_version().get("release") or "dev"))
+            vibes = vibe.VibeScout(db, v["models_dir"], bandcamp, daily=int(v["daily"]),
+                                   youtube=bool(v["youtube"]), threads=int(v["threads"]),
+                                   images_dir=os.path.join(cfg["data_dir"], "images"))
+        else:
+            print("vibe: essentia or onnxruntime missing (pip install -r "
+                  "requirements-vibe.txt); no matching by sound", file=sys.stderr)
     run_scan = _scanner(db, cfg)
     app = create_app(db, cfg, fetcher=fetcher, web_dir=WEB_DIR if args.web else None,
-                     scanner=run_scan, scout=scout)
+                     scanner=run_scan, scout=scout, vibes=vibes)
 
     def startup():
         if run_scan:
@@ -113,6 +158,26 @@ def cmd_serve(cfg, args):
             fetcher.start()
         if scout:
             scout.start()
+        if vibes:
+            vibes.start()
+        try:
+            found = fill_covers(db, cfg)
+            if found:
+                print(f"covers: {found} from the Cover Art Archive", file=sys.stderr, flush=True)
+        except Exception as e:
+            print(f"covers failed: {e!r}", file=sys.stderr)
+        # covers and photos at tile size, ahead of the first page that shows them
+        images = os.path.join(cfg["data_dir"], "images", "artist")
+        paths = [r[0] for r in db.con.execute(
+            "SELECT cover_path FROM albums WHERE cover_path IS NOT NULL")]
+        if os.path.isdir(images):
+            paths += [os.path.join(images, f) for f in sorted(os.listdir(images))]
+        try:
+            made = thumbs.warm(paths, os.path.join(cfg["data_dir"], "thumbs"))
+            if made:
+                print(f"thumbnails: made {made}", file=sys.stderr, flush=True)
+        except Exception as e:
+            print(f"thumbnails failed: {e!r}", file=sys.stderr)
     threading.Thread(target=startup, name="startup", daemon=True).start()
 
     host = args.host or cfg["host"]

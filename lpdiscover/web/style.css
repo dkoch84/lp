@@ -1674,3 +1674,10 @@ a.chip.on:hover { background: var(--accent); color: var(--accent-ink); filter: b
   .bill { grid-template-columns: minmax(0, 1fr) auto; }
   .bill .d { display: none; }
 }
+
+/* A row still filling in (the vibe worker is listening). */
+p.muted {
+  color: var(--muted);
+  font-size: 0.9rem;
+  margin: 0 0 8px;
+}

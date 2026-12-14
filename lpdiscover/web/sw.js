@@ -6,7 +6,7 @@
 //   other API answers  network first, the last answer when offline
 const VERSION = 'v1';
 const SHELL = `shell-${VERSION}`;
-const IMAGES = 'images';
+const IMAGES = 'images-v2';      // v2: thumbnails, not the full-size originals
 const DATA = 'data';
 const SHELL_FILES = ['./', 'index.html', 'app.js', 'style.css', 'manifest.webmanifest',
   'fonts/InterVariable.woff2', 'fonts/InstrumentSerif-latin.woff2',
@@ -21,7 +21,7 @@ self.addEventListener('install', (event) => {
 
 self.addEventListener('activate', (event) => {
   event.waitUntil(caches.keys()
-    .then((keys) => Promise.all(keys.filter((k) => k.startsWith('shell-') && k !== SHELL).map((k) => caches.delete(k))))
+    .then((keys) => Promise.all(keys.filter((k) => (k.startsWith('shell-') && k !== SHELL) || (k.startsWith('images') && k !== IMAGES)).map((k) => caches.delete(k))))
     .then(() => self.clients.claim()));
 });
 

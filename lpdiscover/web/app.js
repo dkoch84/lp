@@ -116,8 +116,11 @@ function initials(name) {
   return ((words[0] || '?')[0] + (words.length > 1 ? words[words.length - 1][0] : '')).toUpperCase();
 }
 
-const coverUrl = (id) => `api/albums/${id}/cover`;
-const photoUrl = (key) => `api/images/artist/${encodeURIComponent(key)}`;
+const photoCredit = (url) => (url.includes('bandcamp.com') ? 'Photo: Bandcamp' : 'Photo: Wikimedia Commons');
+
+// Tiles get small thumbnails; big = the album page's cover and the banners.
+const coverUrl = (id, big) => `api/albums/${id}/cover${big ? '?w=1200' : ''}`;
+const photoUrl = (key, big) => `api/images/artist/${encodeURIComponent(key)}${big ? '?w=1200' : ''}`;
 const personHref = (key) => `#/person/${encodeURIComponent(key)}`;
 const albumHref = (id) => `#/album/${id}`;
 const albumsHref = (params) => `#/albums?${new URLSearchParams(params)}`;
@@ -507,7 +510,7 @@ async function pageAlbum(id) {
   const year = (a.first_release || a.original_date || a.date || '').slice(0, 4);
   const hero = el('header', {class: 'hero'},
     el('div', {class: 'hero-inner'},
-      el('div', {class: 'art'}, a.has_cover ? el('img', {src: coverUrl(a.id), alt: ''}) : noArt(a.title)),
+      el('div', {class: 'art'}, a.has_cover ? el('img', {src: coverUrl(a.id, true), alt: ''}) : noArt(a.title)),
       el('div', {class: 'text'},
         el('div', {class: 'eyebrow'}, [a.release_type || 'album', ...(a.secondary_types || []), year].filter(Boolean).join(' · ')),
         el('h1', {}, a.title),
@@ -551,6 +554,7 @@ async function pageAlbum(id) {
         el('div', {class: 'facts-card'}, el('dl', {}, factRows.flatMap(([k, v]) => [el('dt', {}, k), el('dd', {}, v)]))),
         el('h3', {}, 'Tracks'), el('ol', {class: 'tracks'}, a.tracklist.map((t) => trackItem(t, a.artist))))),
     rel.more.length ? section(`More by ${a.artist}`, row(rel.more.map((x) => albumTile(x, x.year))), {more: personHref(a.artist_key), moreText: 'Artist'}) : null,
+    vibeRow(a),
     beyondRow(a),
     rel.connections.length ? section('Connections', row(rel.connections.map((x) => {
       const t = albumTile(x);
@@ -584,6 +588,62 @@ function beyondRow(a) {
   };
   load();
   return slot;
+}
+
+// ---------- the same vibe (lpdiscover/vibe.py) ----------
+
+// An album heard beyond the library: its Bandcamp page when there is one
+// (where it can be heard), else the artist's page here.
+function vibeTile(x, line) {
+  const art = el('div', {class: 'art'});
+  if (x.cover) {
+    const cover = img(x.cover);
+    cover.addEventListener('error', () => art.append(noArt(x.title)));
+    art.append(cover);
+  } else art.append(noArt(x.title));
+  const attrs = x.url ? {href: x.url, target: '_blank', rel: 'noopener'} :
+    x.mbid ? {href: outsideHref(x.mbid)} : {};
+  return el('a', {class: 'tile', ...attrs}, art,
+    el('div', {class: 't', title: x.title}, x.title),
+    el('div', {class: 'a'}, [x.artist, x.year].filter(Boolean).join(' · ')),
+    line ? el('div', {class: 'via', title: line}, line) : null);
+}
+
+function vibeWhy(x, lead) {
+  const words = x.words.length ? x.words.join(', ') : x.tags.slice(0, 2).join(', ');
+  return [lead, words].filter(Boolean).join(': ');
+}
+
+// Rows that fill in while the vibe worker hears more: asks again a few
+// times while there is little to show.
+function vibeSection(path, title, render, want) {
+  const slot = el('div', {});
+  let tries = 0;
+  const load = async () => {
+    let d;
+    try { d = await api(path); } catch { return; }
+    if (!slot.isConnected && tries) return;
+    const items = d.albums || d.artists || [];
+    if (items.length) slot.replaceChildren(section(title, row(items.map(render))));
+    else if (d.state && d.state.enabled) {
+      slot.replaceChildren(section(title, el('p', {class: 'muted'},
+        d.state.heard < 8 ? `Listening to your library first: ${d.state.heard} albums heard so far.`
+          : 'Listening for albums like this beyond your library; they appear here as they are heard.')));
+    }
+    if (d.state && d.state.enabled && items.length < want && tries++ < 10) setTimeout(load, 30000);
+  };
+  load();
+  return slot;
+}
+
+function vibeRow(a) {
+  return vibeSection(`vibe/album/${a.id}`, 'Same vibe, not yet yours',
+    (x) => vibeTile(x, vibeWhy(x, '')), 12);
+}
+
+function vibeArtists(p) {
+  return vibeSection(`vibe/artist?key=${encodeURIComponent(p.key)}`, 'Bands you may like',
+    (x) => vibeTile(x, vibeWhy(x, `Like ${x.closest.title}`)), 12);
 }
 
 // Someone with no photo: their records, four up, with their initials over them.
@@ -632,9 +692,9 @@ async function pagePerson(key) {
 
   let hero;
   if (p.image) {
-    hero = el('header', {class: 'banner'}, img(photoUrl(p.key)),
+    hero = el('header', {class: 'banner'}, img(photoUrl(p.key, true)),
       el('div', {}, el('div', {class: 'eyebrow'}, eyebrow), el('h1', {}, p.name), meta),
-      info.image_source ? el('a', {class: 'credit-photo', href: info.image_source, target: '_blank', rel: 'noopener'}, 'Photo: Wikimedia Commons') : null);
+      info.image_source ? el('a', {class: 'credit-photo', href: info.image_source, target: '_blank', rel: 'noopener'}, photoCredit(info.image_source)) : null);
   } else {
     hero = el('header', {class: 'hero'},
       el('div', {class: 'hero-inner'},
@@ -663,6 +723,7 @@ async function pagePerson(key) {
       const did = p.on_own[a.id];
       return albumTile(a, [a.year, did ? did.slice(0, 2).join(', ') : null].filter(Boolean).join(' · '));
     })), {count: plural(p.albums.length, 'album')}) : null,
+    isArtist ? vibeArtists(p) : null,
     credited ? section(isArtist ? 'Appears on' : 'Credited on', el('div', {class: 'grid'}, p.appears_on.map((a) =>
       albumTile(a, `${a.artist} · ${a.did.slice(0, 2).join(', ')}`))), {count: plural(credited, 'album')}) : null,
     p.neighbours.length ? section('Connected', row(p.neighbours.map((n) => {
@@ -749,9 +810,9 @@ async function pageOutside(mbid) {
     el('a', {class: 'listen-link', href: l.url, target: '_blank', rel: 'noopener'}, l.name)));
   let hero;
   if (a.image) {
-    hero = el('header', {class: 'banner'}, img(photoUrl(a.mbid)),
+    hero = el('header', {class: 'banner'}, img(photoUrl(a.mbid, true)),
       el('div', {}, el('div', {class: 'eyebrow'}, eyebrow), el('h1', {}, a.name), meta, links),
-      info.image_source ? el('a', {class: 'credit-photo', href: info.image_source, target: '_blank', rel: 'noopener'}, 'Photo: Wikimedia Commons') : null);
+      info.image_source ? el('a', {class: 'credit-photo', href: info.image_source, target: '_blank', rel: 'noopener'}, photoCredit(info.image_source)) : null);
   } else {
     hero = el('header', {class: 'hero'},
       el('div', {class: 'hero-inner'},

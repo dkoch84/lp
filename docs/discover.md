@@ -27,13 +27,25 @@ The API also looks beyond the library, on a thread of its own (`lpdiscover/outsi
 - **Side projects**: the other bands of your bands' members (MusicBrainz).
 - **Listeners** from ListenBrainz, for the fame penalty and the "Lesser known" tab.
 
-For the best of them it fetches what the library's own artists get (MusicBrainz, Wikipedia, a photo), their albums and EPs, and where to listen (Bandcamp, streaming services, YouTube). With a ListenBrainz token, "Start here" is the artist's most played album; without one it is their most rated.
+For the best of them it fetches what the library's own artists get (MusicBrainz, Wikipedia, a photo), their albums and EPs, and where to listen (Bandcamp, YouTube, YouTube Music, their own site). With a ListenBrainz token, "Start here" is the artist's most played album; without one it is their most rated.
 
 **What you play.** With a ListenBrainz token, the scout copies your listens (all of them the first time, then only new ones) and weights each library artist by them, so recommendations follow what you play, not what you own. Plays fade with a 90 day half-life, so what you played this month counts most, and a little of the all-time count stays for old favourites. An artist you never play counts a tenth as much as one you played once. Without a token, an artist counts by how many of their albums you hold.
 
 **What you rate.** Rate any album 0 to 10 on its page (tap the same number again to take it back); Albums sorts by rating. An artist's weight is then multiplied by the mean of their ratings: 5 changes nothing, 10 counts four times, 0 a quarter. Ratings are kept by release group (or folder, for albums without one), so a rescan never loses them.
 
 The first pass takes about half an hour. It runs again every 6 hours and after a scan, fetching only what is missing; answers are refreshed after 30 days, and a failed refresh keeps the answer it had.
+
+## The same vibe: matching by sound
+
+Genre tags cannot tell two progressive metal records apart, so lp-discover also listens (`lpdiscover/vibe.py`, on a thread of its own). An album page then shows **Same vibe, not yet yours** (albums beyond the library that sound like it, one per artist) and an artist page **Bands you may like** (bands you have none of that sound like that artist's records, each with the one of their albums it is closest to).
+
+**Hearing an album.** Up to five tracks spread over the record (intros and interludes skipped), three 30 second clips of each, at a quarter, half and three quarters. Each clip goes through Discogs-EffNet, Essentia's model trained on four million records, which describes its sound in 1280 numbers (texture, weight, density, movement); a small model on top scores 56 moods and themes, used only to put words to a match. The album is the mean of its clips. Library albums are heard from their files, the first time in about half an hour. Albums beyond it are heard from Bandcamp's streams, fetching only the bytes of the clips, or from YouTube when an artist has no Bandcamp. Only the numbers are kept.
+
+**Where candidates come from.** Each library album is looked for on Bandcamp through its artist's MusicBrainz links, the ones you like best first, and its "fans also bought" list is kept. Those albums are heard, and the ones that sound like what you love are followed further, up to three steps from the library. The artists the rest of discover finds (similar, members, shows) are heard too, from their "start here" album. Bandcamp is asked one page at a time, two seconds apart; at most 400 albums are heard a day (`vibe: daily`).
+
+**Your lens.** Albums are compared in a space made from the library itself: the 48 directions in which your albums differ most from each other, so a difference that never comes up in your collection counts for nothing. Directions that your ratings and plays follow are stretched, so a difference you care about counts more than one you do not. A match is ranked by how close it is to the album (or the artist's records, the ones you like more weighing more) and, for 30 percent, by how close it is to your most loved albums (the top 15 percent by rating and plays). Rating more albums sharpens it.
+
+It needs `pip install -r requirements-vibe.txt` (essentia, onnxruntime); without them the rest of lp-discover runs as before. The models (Essentia's, CC BY-NC-SA 4.0, for personal use) are downloaded into `vibe: models_dir` on first start, about 20 MB.
 
 Inside the library, the Discover page also finds paths of people between any two of your artists, the people who link the most of them, and what was released this week in other years.
 
@@ -54,6 +66,12 @@ musicbrainz:
   fetch: true                           # credits, and looking beyond the library
 listenbrainz:
   token: ""                             # optional: listenbrainz.org/settings; weights by your listens
+vibe:
+  enabled: true                         # match by sound; needs requirements-vibe.txt
+  models_dir: ~/.cache/lp-discover/models
+  daily: 400                            # albums beyond the library heard per day, at most
+  youtube: true                         # hear an album on YouTube when Bandcamp has no stream
+  threads: 4                            # CPU threads for the models
 ```
 
 ## Commands
@@ -78,7 +96,7 @@ The scan runs when the API starts and after `POST /api/scan`; only folders whose
 
 | Endpoint | Returns |
 |---|---|
-| `GET /api/status` | counts, last scan, MusicBrainz progress |
+| `GET /api/status` | counts, last scan, MusicBrainz, scout and vibe progress |
 | `POST /api/scan` | starts a scan |
 | `GET /api/artists` | album artists with album counts |
 | `GET /api/albums[?artist=&sort=artist\|year\|added\|title\|rating]` | albums |
@@ -92,3 +110,6 @@ The scan runs when the API starts and after `POST /api/scan`; only folders whose
 | `GET /api/recommended[?lesser=&genre=&source=shows\|members]` | artists outside the library, best first |
 | `GET /api/outside/{mbid}` | one of them: who they are, why they came up, albums, shared bills, where to listen |
 | `GET /api/images/rg/{mbid}` | a release group's cover from the Cover Art Archive, cached |
+| `GET /api/vibe/album/{id}` | albums beyond the library that sound like this one, with the mood words they share |
+| `GET /api/vibe/artist?key=` | bands not in the library that sound like this artist, each with the closest of the artist's albums |
+| `GET /api/images/bc/{art}` | a Bandcamp album's art, cached |
