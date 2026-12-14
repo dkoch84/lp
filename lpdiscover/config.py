@@ -12,6 +12,13 @@
       token: ""                   # a ListenBrainz user token (listenbrainz.org/settings):
                                   # lets recommendations start with each artist's most
                                   # played album
+    vibe:
+      enabled: true               # hear albums to match them by sound (lpdiscover/vibe.py);
+                                  # needs requirements-vibe.txt
+      models_dir: ~/.cache/lp-discover/models
+      daily: 400                  # albums beyond the library heard per day, at most
+      youtube: true               # hear an album on YouTube when Bandcamp has no stream
+      threads: 4                  # CPU threads for the models
 """
 import os
 
@@ -24,6 +31,8 @@ DEFAULTS = {
     "port": 8420,
     "musicbrainz": {"fetch": True},
     "listenbrainz": {"token": ""},
+    "vibe": {"enabled": True, "models_dir": "~/.cache/lp-discover/models", "daily": 400,
+             "youtube": True, "threads": 4},
 }
 
 
@@ -41,6 +50,8 @@ def load(path=None):
     cfg = {**DEFAULTS, **data}
     cfg["musicbrainz"] = {**DEFAULTS["musicbrainz"], **(data.get("musicbrainz") or {})}
     cfg["listenbrainz"] = {**DEFAULTS["listenbrainz"], **(data.get("listenbrainz") or {})}
+    cfg["vibe"] = {**DEFAULTS["vibe"], **(data.get("vibe") or {})}
+    cfg["vibe"]["models_dir"] = os.path.expanduser(cfg["vibe"]["models_dir"])
     cfg["music_path"] = os.path.expanduser(cfg["music_path"] or "")
     cfg["data_dir"] = os.path.expanduser(cfg["data_dir"])
     cfg["config_path"] = path

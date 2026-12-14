@@ -132,6 +132,50 @@ CREATE TABLE IF NOT EXISTS ratings (
     rated_at REAL NOT NULL
 );
 
+-- The vibe of an album, from its sound (lpdiscover/vibe.py). key is
+-- lib:<album folder> for the library, bc:<album page> for an album heard on
+-- Bandcamp, yt:<artist mbid>/<release group mbid> for one heard on YouTube.
+-- vec is the mean Discogs-EffNet embedding (float32), styles its 400 style
+-- scores and moods its MTG-Jamendo mood and theme scores (float16).
+CREATE TABLE IF NOT EXISTS vibes (
+    key         TEXT PRIMARY KEY,
+    status      TEXT NOT NULL,         -- ok | none (no audio found) | error
+    source      TEXT NOT NULL DEFAULT '',   -- file | bandcamp | youtube
+    artist      TEXT NOT NULL DEFAULT '',
+    title       TEXT NOT NULL DEFAULT '',
+    artist_mbid TEXT NOT NULL DEFAULT '',
+    rg_mbid     TEXT NOT NULL DEFAULT '',
+    url         TEXT NOT NULL DEFAULT '',   -- its Bandcamp page, when known
+    art         TEXT NOT NULL DEFAULT '',   -- Bandcamp art id
+    tags        TEXT NOT NULL DEFAULT '[]', -- Bandcamp tags (JSON)
+    year        TEXT NOT NULL DEFAULT '',
+    vec         BLOB,
+    styles      BLOB,
+    moods       BLOB,
+    spread      REAL,                  -- how far its tracks stray from its mean
+    tracks      INTEGER NOT NULL DEFAULT 0,
+    depth       INTEGER NOT NULL DEFAULT 0, -- also-bought steps from the library
+    error       TEXT NOT NULL DEFAULT '',
+    analysed_at REAL NOT NULL
+);
+
+-- Bandcamp's "fans also bought" from one album (a vibes key) to another
+-- (its page), with what the link says about the other.
+CREATE TABLE IF NOT EXISTS vibe_links (
+    src    TEXT NOT NULL,
+    dst    TEXT NOT NULL,
+    artist TEXT NOT NULL DEFAULT '',
+    title  TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (src, dst)
+);
+
+-- Where a library album was looked for on Bandcamp, and when.
+CREATE TABLE IF NOT EXISTS vibe_bandcamp (
+    key        TEXT PRIMARY KEY,       -- lib:<album folder>
+    url        TEXT NOT NULL DEFAULT '',   -- '' when not found
+    checked_at REAL NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS meta (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL

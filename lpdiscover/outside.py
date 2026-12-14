@@ -154,6 +154,12 @@ def album_artists(db):
     return out
 
 
+def album_keys(db):
+    """{album id: artist key}: the resolved artist id (see album_artists),
+    else "n:" and the name, as graph.artist_key spells it."""
+    return {i: mbid or "n:" + name for i, (mbid, name) in album_artists(db).items()}
+
+
 def library_artists(db):
     """{mbid: (name, albums)} for the album artists the library knows by id
     (their own, or one album_artists found for them)."""

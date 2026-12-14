@@ -766,3 +766,40 @@ def test_an_album_page_suggests_albums_beyond_the_library(db):
     assert [(x["artist"], x["album"]["title"], x["why"]) for x in d["albums"]] == [
         ("Similar Band", "Big One", "Like Toolish")]
     assert d["pending"] == 1 and scout.wanted == [SIDE_PROJECT]   # not fetched yet
+
+
+def test_album_tagged_without_an_artist_id_is_on_its_artists_page(db):
+    """Allomaternal by Stolas had no artist id in its tags; it belongs on the
+    page the other Stolas albums are on, and in one artists entry."""
+    band = "77777777-0000-0000-0000-000000000001"
+    rows = [(1, "/m/0", "Living Creatures", "Stolas", band),
+            (2, "/m/1", "Allomaternal", "stolas", ""),
+            (3, "/m/2", "Split", "Stolas", f"{band} 77777777-0000-0000-0000-000000000002")]
+    db.con.executemany("INSERT INTO albums (id, path, title, artist, artist_mbids) "
+                       "VALUES (?, ?, ?, ?, ?)", rows)
+    db.con.commit()
+    c = TestClient(create_app(db))
+    assert {a["title"] for a in c.get(f"/api/people/{band}").json()["albums"]} == \
+        {"Living Creatures", "Allomaternal", "Split"}
+    assert c.get("/api/albums/2").json()["artist_key"] == band
+    assert [(a["key"], a["albums"]) for a in c.get("/api/artists").json()] == [(band, 3)]
+
+
+def test_covers_are_served_at_the_size_they_are_shown(tmp_path, db):
+    """A big scan goes out as a thumbnail, made once and kept; ?w=1200 for
+    the album page's own cover."""
+    from PIL import Image
+    big = tmp_path / "cover.jpg"
+    Image.new("RGB", (3000, 3000), (120, 80, 40)).save(big, quality=95)
+    db.con.execute("INSERT INTO albums (id, path, title, artist, cover_path) "
+                   "VALUES (1, '/m/a', 'A', 'B', ?)", (str(big),))
+    db.con.commit()
+    c = TestClient(create_app(db, {"data_dir": str(tmp_path / "data")}))
+    small = c.get("/api/albums/1/cover")
+    assert small.status_code == 200
+    assert Image.open(io.BytesIO(small.content)).size == (512, 512)
+    assert Image.open(io.BytesIO(c.get("/api/albums/1/cover?w=1200").content)).size == (1200, 1200)
+    made = list((tmp_path / "data" / "thumbs").rglob("*.jpg"))
+    assert len(made) == 2
+    c.get("/api/albums/1/cover")                  # kept, not made again
+    assert len(list((tmp_path / "data" / "thumbs").rglob("*.jpg"))) == 2

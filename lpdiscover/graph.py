@@ -50,7 +50,10 @@ def by_weight(roles):
 
 
 class Graph:
-    def __init__(self, db):
+    def __init__(self, db, keys=None):
+        """keys: {album id: artist key} where the tags alone would get it
+        wrong (an album tagged without an artist id); else artist_key."""
+        keys = keys or {}
         self.albums = {}                       # id -> row
         self.artist_of = {}                    # album id -> artist key
         self.names = {}                        # key -> display name
@@ -58,7 +61,7 @@ class Graph:
         self.edges = defaultdict(dict)         # key -> {key: set(album ids)}
         self.roles = defaultdict(lambda: defaultdict(set))  # (key, album) -> roles
         for r in db.con.execute("SELECT * FROM albums"):
-            k = artist_key(r)
+            k = keys.get(r["id"]) or artist_key(r)
             self.albums[r["id"]] = r
             self.artist_of[r["id"]] = k
             self.artists[k].add(r["id"])

@@ -1,0 +1,4 @@
+# lp-discover's vibe engine (lpdiscover/vibe.py): optional. Without these the
+# rest of lp-discover runs as before and the vibe rows stay empty.
+essentia
+onnxruntime

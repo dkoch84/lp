@@ -1,0 +1,3 @@
+# lp-discover beyond what requirements.txt gives every app: Pillow makes the
+# cover and photo thumbnails (without it the originals are served).
+pillow

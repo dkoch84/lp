@@ -27,6 +27,8 @@ from fastapi.staticfiles import StaticFiles
 from lpdiscover import info
 from lpdiscover import mb
 from lpdiscover import outside
+from lpdiscover import thumbs
+from lpdiscover import vibe
 from lpdiscover.db import RATING_KEY, rating_key
 from lpdiscover.graph import Graph, artist_key, by_weight
 
@@ -127,9 +129,9 @@ def _ranges(numbers):
     return ", ".join(out)
 
 
-def _album_summary(r):
+def _album_summary(r, key=None):
     return {"id": r["id"], "title": r["title"], "artist": r["artist"],
-            "artist_key": artist_key(r),
+            "artist_key": key or artist_key(r),
             "year": (r["original_date"] or r["date"])[:4],
             "release_type": r["release_type"], "label": r["label"], "genre": r["genre"],
             "media": r["media"], "has_cover": bool(r["cover_path"]), "tracks": r["track_count"],
@@ -182,9 +184,10 @@ def _credit_text(role, detail):
     return f"{role} ({detail})" if detail else role
 
 
-def create_app(db, cfg=None, fetcher=None, web_dir=None, scanner=None, scout=None):
+def create_app(db, cfg=None, fetcher=None, web_dir=None, scanner=None, scout=None, vibes=None):
     """scanner(): runs a library scan; POST /api/scan starts it on a thread.
-    scout: an outside.Scout, whose progress /api/status reports."""
+    scout: an outside.Scout, whose progress /api/status reports. vibes: a
+    vibe.VibeScout, likewise."""
     cfg = cfg or {}
     app = FastAPI(title="lp-discover")
     scan_state = {"running": False, "last": None, "error": None}
@@ -193,7 +196,23 @@ def create_app(db, cfg=None, fetcher=None, web_dir=None, scanner=None, scout=Non
         sql = f"SELECT {ALBUM_COLS} FROM albums a WHERE {where} ORDER BY {order}"
         if limit:
             sql += f" LIMIT {int(limit)}"
-        return [_album_summary(r) for r in db.con.execute(sql, args)]
+        k = keys()
+        return [_album_summary(r, k.get(r["id"])) for r in db.con.execute(sql, args)]
+
+    keys_cache = {"mark": None, "keys": {}}
+    keys_lock = threading.Lock()
+
+    def keys():
+        """{album id: artist key}, with artist ids found for albums tagged
+        without one (outside.album_keys); worked out again only when the
+        albums or the listens change."""
+        mark = (tuple(db.con.execute("SELECT COUNT(*), MAX(seen_at) FROM albums").fetchone()),
+                tuple(db.con.execute("SELECT COUNT(*), MAX(listened_at) FROM listens")
+                      .fetchone()))
+        with keys_lock:
+            if keys_cache["mark"] != mark:
+                keys_cache.update(mark=mark, keys=outside.album_keys(db))
+            return keys_cache["keys"]
 
     def library():
         """Every album with its genres (the release group's from
@@ -202,8 +221,9 @@ def create_app(db, cfg=None, fetcher=None, web_dir=None, scanner=None, scout=Non
                               f"ORDER BY {ORDER_ARTIST}").fetchall()
         groups = info.load(db, "release-group", [r["rg"] for r in rows])
         out = []
+        k = keys()
         for r in rows:
-            a = _album_summary(r)
+            a = _album_summary(r, k.get(r["id"]))
             a["genres"] = (groups.get(r["rg"]) or {}).get("genres") or _tag_genres(r["genre"])
             out.append(a)
         return out
@@ -216,7 +236,7 @@ def create_app(db, cfg=None, fetcher=None, web_dir=None, scanner=None, scout=Non
         minute: credits keep arriving while the fetcher runs."""
         with graph_lock:
             if graph_cache["graph"] is None or time.monotonic() - graph_cache["at"] > 60:
-                graph_cache.update(graph=Graph(db), at=time.monotonic())
+                graph_cache.update(graph=Graph(db, keys()), at=time.monotonic())
             return graph_cache["graph"]
 
     def summaries(ids):
@@ -276,6 +296,7 @@ def create_app(db, cfg=None, fetcher=None, web_dir=None, scanner=None, scout=Non
             "musicbrainz": fetcher.status() if fetcher else None,
             "described": q("SELECT COUNT(*) FROM info WHERE status = 200"),
             "scout": scout.status() if scout else None,
+            "vibe": vibes.status() if vibes else None,
         }
 
     @app.post("/api/scan")
@@ -306,9 +327,12 @@ def create_app(db, cfg=None, fetcher=None, web_dir=None, scanner=None, scout=Non
         art) and their years."""
         rows = db.con.execute(
             f"SELECT a.*, {YEAR} AS y FROM albums a ORDER BY {ORDER_ARTIST}").fetchall()
+        k = keys()
         out = OrderedDict()
         for r in rows:
-            a = out.setdefault(r["artist"], {"name": r["artist"], "key": artist_key(r),
+            # one entry per artist, however each album spells or tags them
+            key = k.get(r["id"]) or artist_key(r)
+            a = out.setdefault(key, {"name": r["artist"], "key": key,
                                              "albums": 0, "cover": None, "first": "",
                                              "last": ""})
             a["albums"] += 1
@@ -425,7 +449,7 @@ def create_app(db, cfg=None, fetcher=None, web_dir=None, scanner=None, scout=Non
             for line in g:
                 line["image"] = line["key"] in images
         return {
-            **_album_summary(a),
+            **_album_summary(a, keys().get(a["id"])),
             "artist_mbids": a["artist_mbids"].split(),
             "release_mbid": a["release_mbid"],
             "releasegroup_mbid": a["releasegroup_mbid"],
@@ -490,20 +514,28 @@ def create_app(db, cfg=None, fetcher=None, web_dir=None, scanner=None, scout=Non
                     break
         return {"more": more, "connections": conn}
 
+    thumb_dir = os.path.join(cfg.get("data_dir", ""), "thumbs")
+
+    def picture(path, w):
+        """An image at the size it is shown (lpdiscover/thumbs.py): w is the
+        width asked for; a tile by default."""
+        return FileResponse(thumbs.serve(path, w, thumb_dir),
+                            headers={"Cache-Control": "max-age=604800"})
+
     @app.get("/api/images/artist/{mbid}")
-    def artist_image(mbid: str):
+    def artist_image(mbid: str, w: int = None):
         found = info.load(db, "artist", [mbid]).get(mbid) or {}
         path = os.path.join(cfg.get("data_dir", ""), "images", "artist", found.get("image", ""))
         if not found.get("image") or not os.path.isfile(path):
             raise HTTPException(404, "no image")
-        return FileResponse(path, headers={"Cache-Control": "max-age=86400"})
+        return picture(path, w)
 
     @app.get("/api/albums/{album_id}/cover")
-    def cover(album_id: int):
+    def cover(album_id: int, w: int = None):
         a = _album_row(album_id)
         if not a["cover_path"] or not os.path.isfile(a["cover_path"]):
             raise HTTPException(404, "no cover")
-        return FileResponse(a["cover_path"], headers={"Cache-Control": "max-age=86400"})
+        return picture(a["cover_path"], w)
 
     @app.get("/api/people")
     def people(q: str = "", limit: int = 60):
@@ -528,8 +560,13 @@ def create_app(db, cfg=None, fetcher=None, web_dir=None, scanner=None, scout=Non
         if is_name:
             own = albums_where("a.artist = ?", (name,), f"{YEAR}, a.title")
         else:
-            own = albums_where("(' ' || a.artist_mbids || ' ') LIKE ?", (f"% {key} %",),
-                               f"{YEAR}, a.title")
+            # theirs by id (a collaboration lists several), or found for them
+            ids = {r[0] for r in db.con.execute(
+                "SELECT id FROM albums WHERE (' ' || artist_mbids || ' ') LIKE ?", (f"% {key} %",))}
+            ids |= {i for i, k in keys().items() if k == key}
+            marks = ",".join("?" * len(ids))
+            own = albums_where(f"a.id IN ({marks})", tuple(ids), f"{YEAR}, a.title") \
+                if ids else []
         rows = db.con.execute(
             "SELECT album_id, person, role, detail, track_id FROM credit_people "
             "WHERE person_key = ?", (key,)).fetchall()
@@ -676,7 +713,7 @@ def create_app(db, cfg=None, fetcher=None, web_dir=None, scanner=None, scout=Non
                 continue                    # a bad date, or 29 February
             gap = (there - today).days
             if abs(gap) <= days and d.year < today.year:
-                out.append({**_album_summary(r), "date": r["full"][:10],
+                out.append({**_album_summary(r, keys().get(r["id"])), "date": r["full"][:10],
                             "years": today.year - d.year})
         out.sort(key=lambda x: (x["date"][5:], x["date"]))
         return out
@@ -815,6 +852,114 @@ def create_app(db, cfg=None, fetcher=None, web_dir=None, scanner=None, scout=Non
         if waiting and scout is not None and hasattr(scout, "want"):
             scout.want(waiting[:limit * 2])
         return {"albums": out[:limit], "pending": len(waiting)}
+
+    # ---------- the same vibe (lpdiscover/vibe.py) ----------
+
+    space_cache = {"space": None, "mark": None, "at": 0.0}
+    space_lock = threading.Lock()
+
+    def space():
+        """Everything heard, through your lens; built again when something
+        new has been heard or rated, at most once a minute."""
+        q = lambda sql: tuple(db.con.execute(sql).fetchone())   # noqa: E731
+        mark = (q("SELECT COUNT(*), MAX(analysed_at) FROM vibes WHERE status='ok'"),
+                q("SELECT COUNT(*), MAX(rated_at) FROM ratings"))
+        with space_lock:
+            cached = space_cache["space"]
+            fresh = time.monotonic() - space_cache["at"] < 60
+            if cached is None or (space_cache["mark"] != mark and not fresh):
+                models = (cfg.get("vibe") or {}).get("models_dir")
+                space_cache.update(space=vibe.Space(db, models), mark=mark,
+                                   at=time.monotonic())
+            return space_cache["space"]
+
+    def vibe_card(sp, key, score, against=None):
+        r = sp.rows[key]
+        mbid = r["artist_mbid"]
+        described = bool(mbid and info.load(db, "artist", [mbid]).get(mbid))
+        mine = sp.closest_mine(key)
+        return {"key": key, "artist": r["artist"], "title": r["title"], "year": r["year"],
+                "score": round(score, 3),
+                "cover": (f"api/images/bc/{r['art']}" if r["art"] else
+                          f"api/images/rg/{r['rg_mbid']}" if r["rg_mbid"] else None),
+                "url": r["url"] or None, "source": r["source"],
+                "mbid": mbid if described else None,
+                "words": sp.words(key, against),
+                "tags": r["tags"][:4],
+                "closest": {"id": sp.rows[mine]["album_id"], "title": sp.rows[mine]["title"],
+                            "artist": sp.rows[mine]["artist"]},
+                "artist_owned": outside.norm(r["artist"]) in sp.owned_artists}
+
+    def vibe_state(sp):
+        st = vibes.status() if vibes else None
+        return {"enabled": vibes is not None, "heard": len(sp.lib) if sp else 0,
+                "pool": len(sp.outside) if sp else 0, "stage": st and st["stage"]}
+
+    @app.get("/api/vibe/album/{album_id}")
+    def vibe_album(album_id: int, limit: int = 12):
+        """Albums beyond the library that sound like this one, through your
+        lens, one per artist (never this album's own)."""
+        a = _album_row(album_id)
+        sp = space()
+        key = vibe.lib_key(a["path"])
+        if vibes is not None and not db.con.execute(
+                "SELECT 1 FROM vibe_bandcamp WHERE key=?", (key,)).fetchone():
+            vibes.want([key])
+        if not sp.ready or key not in sp.u:
+            return {"albums": [], "state": vibe_state(sp)}
+        ranked = sp.match(sp.u[key], exclude_artists={outside.norm(a["artist"])})
+        return {"albums": [vibe_card(sp, k, score, against=key) for score, k in ranked[:limit]],
+                "words": sp.words(key), "state": vibe_state(sp)}
+
+    @app.get("/api/vibe/artist")
+    def vibe_artist(key: str, limit: int = 12):
+        """Bands not in the library that sound like this artist's records
+        (the ones you like more weighing more), each with its closest album."""
+        sp = space()
+        k = keys()
+        if key.startswith("n:"):
+            ids = [r[0] for r in db.con.execute("SELECT id FROM albums WHERE artist=?", (key[2:],))]
+        else:
+            ids = [i for i, x in k.items() if x == key]
+        mine = [sp.by_album[i] for i in ids if sp.ready and i in sp.by_album]
+        if vibes is not None and ids:
+            paths = [r[0] for r in db.con.execute(
+                f"SELECT path FROM albums WHERE id IN ({','.join('?' * len(ids))})", ids)]
+            checked = {r[0] for r in db.con.execute("SELECT key FROM vibe_bandcamp")}
+            vibes.want([vibe.lib_key(p) for p in paths if vibe.lib_key(p) not in checked])
+        if not mine:
+            return {"artists": [], "state": vibe_state(sp)}
+        ranked = sp.match(sp.artist_target(mine), owned_artists_ok=False)
+        out = []
+        for score, x in ranked[:limit]:
+            card = vibe_card(sp, x, score)
+            closest = sp.closest_mine(x, mine)
+            card["closest"] = {"id": sp.rows[closest]["album_id"],
+                               "title": sp.rows[closest]["title"],
+                               "artist": sp.rows[closest]["artist"]}
+            card["words"] = sp.words(x, closest)
+            out.append(card)
+        return {"artists": out, "state": vibe_state(sp)}
+
+    @app.get("/api/images/bc/{art}")
+    def bandcamp_cover(art: str):
+        """A Bandcamp album's art, kept on disk after the first ask."""
+        if not art.isdigit() or len(art) > 16:
+            raise HTTPException(404, "no such art")
+        folder = os.path.join(cfg.get("data_dir", ""), "images", "bc")
+        path = os.path.join(folder, art + ".jpg")
+        if not os.path.isfile(path):
+            os.makedirs(folder, exist_ok=True)
+            ctype, body = cover_fetcher()._fetch(f"https://f4.bcbits.com/img/a{art}_2.jpg",
+                                                 accept="image/*")
+            if not body or not (ctype or "").startswith("image/"):
+                raise HTTPException(404, "no cover")
+            tmp = os.path.join(folder, f".{art}.part")
+            with open(tmp, "wb") as f:
+                f.write(body)
+            os.replace(tmp, path)
+        return FileResponse(path, media_type="image/jpeg",
+                            headers={"Cache-Control": "max-age=604800"})
 
     @app.get("/api/outside/{mbid}")
     def outside_artist(mbid: str):
