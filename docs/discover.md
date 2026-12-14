@@ -85,12 +85,28 @@ vibe:
 | `make discover-ship` | build the web UI image and deploy it to Kubernetes with Helm (`discover-build`, `discover-deploy` separately) |
 | `make test-discover` | its tests |
 
-The scan runs when the API starts and after `POST /api/scan`; only folders whose files changed are read again.
+The scan runs when the API starts, every 12 hours while it serves, and after `POST /api/scan`; only folders whose files changed are read again.
 
 ## Running it on a server
 
 1. On the machine with the music: `make discover-install`. The first run writes a starter config; set `music_path` (and `host: 0.0.0.0` if the UI runs elsewhere) and run it again. It installs `lp-discover.service` as a user service pointing at this checkout. To keep it running while you are logged out, enable lingering for your user (`loginctl enable-linger`, which may need root).
 2. For the UI on Kubernetes: copy `deploy/discover/local.env.example` to `deploy/discover/local.env` (gitignored) and fill in the namespace, hostname, TLS secret, the API's address as the cluster sees it, the kube context and the image registry. `make discover-build` builds an nginx image (unprivileged, read-only root) with the UI baked in (`deploy/discover/Dockerfile`), tags it with the date and commit (`-dirty` for uncommitted work) and pushes it; `make discover-deploy` installs the Helm chart in `deploy/discover/helm/lp-discover` as release `lp-discover` with that image; `make discover-ship` does both. nginx's config, with the API address, is a ConfigMap in the chart. `discover-template` renders the chart, and `discover-status`, `discover-logs` and `discover-undeploy` do what they say.
+
+### Watching it
+
+The API writes one line to its log (stderr, so the journal under systemd) every 5 minutes, in logfmt, for any log-based monitor to alert on:
+
+```
+status ok=1 scan_age_s=3600 albums=500 tracks=5000 artists=150 credits=20000 people=1500 described=1200 vibe_library=500 vibe_outside=300 vibe_today=12 vibe_cap=400 degraded=
+pipeline_error stage=scout error="listens: RuntimeError('listens: HTTP 0')"
+pipeline_recovered stage=scout
+```
+
+- No `status` line for a while: the service is down or stuck. `status_failed` means the status could not be read.
+- `degraded` lists the pipelines failing now (`scan`, `musicbrainz`, `scout`, `vibe`). A pipeline is failing when a whole step fails: the listens sync, a round that ended in an exception, or a vibe round in which every outside album failed. One album or lookup that fails is only in `/api/status`'s `last_error`.
+- `pipeline_error` and `pipeline_recovered` come once, when a pipeline starts or stops failing.
+- `scan_age_s` above a day means the rescans have stopped.
+- `vibe_today` counts outside albums heard today against the daily cap `vibe_cap`. At 0 all day, nothing was heard: either nothing is left to hear, or the sources are out of reach (then `degraded` includes `vibe`).
 
 ## API
 

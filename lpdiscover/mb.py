@@ -192,6 +192,7 @@ class Fetcher:
         self.total = 0
         self.current = None
         self.last_error = None
+        self.failing = None
 
     def pending(self):
         """Release ids in the library with no usable cache entry."""
@@ -254,8 +255,9 @@ class Fetcher:
             while not self._stop.is_set():
                 try:
                     self.run_once()
+                    self.failing = None
                 except Exception as e:      # keep the service up; say why
-                    self.last_error = repr(e)
+                    self.last_error = self.failing = repr(e)
                 self._wake.wait(3600)       # look again hourly, or when woken
                 self._wake.clear()
         self._thread = threading.Thread(target=loop, name="mb-fetcher", daemon=True)
@@ -273,4 +275,4 @@ class Fetcher:
     def status(self):
         return {"running": bool(self.current), "done": self.done, "failed": self.failed,
                 "total": self.total, "current": self.current, "last_error": self.last_error,
-                "info": self.enricher.status() if self.enricher else None}
+                "failing": self.failing, "info": self.enricher.status() if self.enricher else None}

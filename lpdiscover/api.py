@@ -299,6 +299,8 @@ def create_app(db, cfg=None, fetcher=None, web_dir=None, scanner=None, scout=Non
             "vibe": vibes.status() if vibes else None,
         }
 
+    app.state.status = status
+
     @app.post("/api/scan")
     def start_scan():
         if scanner is None:
@@ -320,6 +322,8 @@ def create_app(db, cfg=None, fetcher=None, web_dir=None, scanner=None, scout=Non
                 scan_state["running"] = False
         threading.Thread(target=run, name="scan", daemon=True).start()
         return {**scan_state, "running": True}
+
+    app.state.rescan = start_scan
 
     @app.get("/api/artists")
     def artists():

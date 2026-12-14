@@ -15,10 +15,12 @@ import argparse
 import os
 import sys
 import threading
+import time
 
 from lpcore.version import get_version
 
 from lpdiscover import config as cfgmod
+from lpdiscover import heartbeat
 from lpdiscover import info
 from lpdiscover import mb
 from lpdiscover import outside
@@ -29,6 +31,7 @@ from lpdiscover.scan import scan
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 WEB_DIR = os.path.join(HERE, "web")
+RESCAN_EVERY = 12 * 3600   # seconds between library rescans while serving
 
 
 def _open(cfg):
@@ -179,6 +182,18 @@ def cmd_serve(cfg, args):
         except Exception as e:
             print(f"thumbnails failed: {e!r}", file=sys.stderr)
     threading.Thread(target=startup, name="startup", daemon=True).start()
+    heartbeat.Heartbeat(app.state.status).start()
+
+    def rescan():
+        # new albums show up without a restart; an unchanged library only lists folders
+        while True:
+            time.sleep(RESCAN_EVERY)
+            try:
+                app.state.rescan()
+            except Exception as e:
+                print(f"scan failed: {e!r}", file=sys.stderr)
+    if run_scan:
+        threading.Thread(target=rescan, name="rescan", daemon=True).start()
 
     host = args.host or cfg["host"]
     port = args.port or int(cfg["port"])

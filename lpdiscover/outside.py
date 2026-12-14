@@ -323,6 +323,7 @@ class Scout:
         self.stage = None
         self.done = self.total = 0
         self.last_error = None
+        self.failing = None            # a whole step failing now (see heartbeat)
         self._wanted = set()           # asked for by a page: details first
         self._stop = threading.Event()
         self._wake = threading.Event()
@@ -385,8 +386,9 @@ class Scout:
             self.stage, self.done, self.total = "listens", 0, 1
             try:
                 listens.sync(self.db, self.lb)
+                self.failing = None
             except Exception as e:      # recommendations still work on what is held
-                self.last_error = f"listens: {e!r}"
+                self.last_error = self.failing = f"listens: {e!r}"
         lib = list(library_artists(self.db))
         have = self._have("lb-similar")
         self._each("similar", [m for m in lib if m not in have], self._similar)
@@ -438,7 +440,7 @@ class Scout:
                 try:
                     self.run_once()
                 except Exception as e:
-                    self.last_error = repr(e)
+                    self.last_error = self.failing = repr(e)
                     self.stage = None
                 self._wake.wait(6 * 3600)
                 self._wake.clear()
@@ -462,4 +464,4 @@ class Scout:
 
     def status(self):
         return {"stage": self.stage, "done": self.done, "total": self.total,
-                "last_error": self.last_error}
+                "last_error": self.last_error, "failing": self.failing}

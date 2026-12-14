@@ -643,6 +643,7 @@ class VibeScout:
         self.stage = None
         self.done = self.total = 0
         self.last_error = None
+        self.failing = None
         self._wanted = []              # library keys a page asked about
         self._stop = threading.Event()
         self._wake = threading.Event()
@@ -655,7 +656,7 @@ class VibeScout:
         return {"stage": self.stage, "done": self.done, "total": self.total,
                 "last_error": self.last_error, "library": n.get("lib", 0),
                 "outside": sum(v for k, v in n.items() if k != "lib"),
-                "today": self._spent()}
+                "today": self._spent(), "daily": self.daily, "failing": self.failing}
 
     def _spent(self):
         day = time.strftime("%Y-%m-%d")
@@ -913,6 +914,7 @@ class VibeScout:
         queue = self._queue(space)
         budget = max(self.daily - self._spent(), 0)
         self.stage, self.done, self.total = "outside", 0, min(budget, len(queue), 25)
+        failed = 0
         for item in queue[:self.total]:
             if self._stop.is_set():
                 break
@@ -920,11 +922,15 @@ class VibeScout:
                 self._hear_candidate(item)
             except Exception as e:
                 self.last_error = f"outside {item[2] if item[1] == 'bc' else item[4]}: {e!r}"
+                failed += 1
                 if item[1] == "bc":
                     save(self.db, "bc:" + item[2], None, status="error", error=repr(e)[:300],
                          depth=item[3])
             self._spend()
             self.done += 1
+        # every album of the round failing means the sources are out of reach
+        self.failing = (f"every outside album failed: {self.last_error}"
+                        if self.total >= 3 and failed == self.total else None)
         self.stage = None
         # more to do: go again soon, else rest until something changes
         return bool(queue) and budget > self.total
@@ -940,7 +946,7 @@ class VibeScout:
                 try:
                     more = self.run_once()
                 except Exception as e:
-                    self.last_error = repr(e)
+                    self.last_error = self.failing = repr(e)
                     self.stage = None
                 self._wake.wait(5 if more else 3600)
                 self._wake.clear()
