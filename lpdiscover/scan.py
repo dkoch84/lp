@@ -7,7 +7,8 @@ so a rescan of an unchanged library only lists folders.
 
 Album fields come from the first track that has them (album tags are the same
 on every track of a Picard-tagged release); credits found in tags are written
-to ``credits`` with source 'tag'.
+to ``credits`` with source 'tag'. A reread album gets its MusicBrainz credits
+again from the cache, since its tracks, or its release, may have changed.
 """
 import json
 import os
@@ -17,6 +18,7 @@ import time
 from lpcore.covers import find_cover
 from lpcore.tracks import AUDIO_EXTENSIONS, natural_key
 
+from lpdiscover import mb
 from lpdiscover import tags as tagmod
 
 _DISC_DIR = re.compile(r"^(cd|disc|disk|side)\s*[-_ ]?\s*\w{1,3}$", re.I)
@@ -90,7 +92,10 @@ def scan(db, root, covers_dir=None, progress=None, full=False, force=False):
         current = {p: _mtime(p) for p in paths}
         if not full and indexed.get(folder) == current:
             continue
-        _index_album(con, folder, paths, current, covers_dir, now)
+        album_id, release = _index_album(con, folder, paths, current, covers_dir, now)
+        status, data = (release and mb.cached(db, "release", release)) or (None, None)
+        if status == 200 and data:
+            mb.apply_release(db, album_id, data)
         read += 1
     gone = [p for p in known if p not in folders]
     held = "" if force else _hold(root, len(known), len(gone))
@@ -121,6 +126,7 @@ def _hold(root, known, gone):
 
 
 def _index_album(con, folder, paths, mtimes, covers_dir, now):
+    """Read one album's tags into the index; its (id, release id)."""
     rows = []
     album = {}
     for p in paths:
@@ -160,7 +166,7 @@ def _index_album(con, folder, paths, mtimes, covers_dir, now):
                     f"ON CONFLICT(path) DO UPDATE SET {updates}", list(values.values()))
         album_id = con.execute("SELECT id FROM albums WHERE path=?", (folder,)).fetchone()["id"]
         con.execute("DELETE FROM tracks WHERE album_id=?", (album_id,))
-        con.execute("DELETE FROM credits WHERE album_id=? AND source='tag'", (album_id,))
+        con.execute("DELETE FROM credits WHERE album_id=?", (album_id,))
         for i, (p, fields, credits, duration) in enumerate(rows):
             cur = con.execute(
                 "INSERT INTO tracks(album_id, path, mtime, title, artist, artist_mbids, "
@@ -184,3 +190,4 @@ def _index_album(con, folder, paths, mtimes, covers_dir, now):
             for role, name, detail in credits:
                 con.execute("INSERT INTO credits(album_id, track_id, person, role, detail, source) "
                             "VALUES (?,?,?,?,?, 'tag')", (album_id, track_id, name, role, detail))
+    return album_id, values["release_mbid"]

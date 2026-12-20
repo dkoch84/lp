@@ -17,6 +17,7 @@ lyricist, writer).
 import json
 import threading
 import time
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -143,17 +144,38 @@ def release_credits(data):
     return out
 
 
+def _same_track(ours, theirs):
+    """Whether a file and the release's track at its position are the same
+    recording, by title or by length (within 5 seconds)."""
+    def plain(s):
+        return "".join(c for c in unicodedata.normalize("NFKD", s.casefold()) if c.isalnum())
+    title = plain(ours["title"])
+    if title and title == plain(theirs.get("title") or ""):
+        return True
+    length = theirs.get("length") or (theirs.get("recording") or {}).get("length")
+    return bool(length and ours["duration"] and abs(length / 1000 - ours["duration"]) <= 5)
+
+
 def apply_release(db, album_id, data):
     """Replace an album's MusicBrainz credits with those in data. Tracks are
-    matched by recording id; a track without one, by disc and track number."""
+    matched by recording id, else by disc and track number: a track with an id
+    the release does not have must also agree in title or length."""
     con = db.con
-    tracks = con.execute("SELECT id, recording_mbid, disc_no, track_no FROM tracks "
-                         "WHERE album_id=?", (album_id,)).fetchall()
+    tracks = con.execute("SELECT id, recording_mbid, disc_no, track_no, title, duration "
+                         "FROM tracks WHERE album_id=?", (album_id,)).fetchall()
+    release = {(m.get("position") or 1, t.get("position") or 0): t
+               for m in data.get("media", []) for t in m.get("tracks", [])}
+    recordings = {(t.get("recording") or {}).get("id") for t in release.values()}
     by_rec = {t["recording_mbid"]: t["id"] for t in tracks if t["recording_mbid"]}
-    # Position is the fallback only for tracks with no recording id: one that
-    # has a different id is a different recording, and its credits differ.
-    by_pos = {(t["disc_no"] or 1, t["track_no"]): t["id"] for t in tracks
-              if not t["recording_mbid"]}
+    # MusicBrainz merges duplicate recordings, so a file tagged before a merge
+    # has an id the release no longer lists. Another title and length at that
+    # position is a different recording, and its credits differ.
+    by_pos = {}
+    for t in tracks:
+        pos = (t["disc_no"] or 1, t["track_no"])
+        if not t["recording_mbid"] or (t["recording_mbid"] not in recordings and pos in release
+                                       and _same_track(t, release[pos])):
+            by_pos[pos] = t["id"]
     rows = []
     for c in release_credits(data):
         track_id = None
@@ -170,6 +192,12 @@ def apply_release(db, album_id, data):
 
 
 # --- background fill ---
+
+# Bump to write every album's credits from the cache once more. 1: rescans used
+# to drop the credits on a retagged album's tracks and not put them back.
+# 2: tracks whose recording was merged into another on MusicBrainz match too.
+CREDITS_VERSION = 2
+
 
 class Fetcher:
     """Fetches every release in the library that is not cached yet, one at a
@@ -208,15 +236,24 @@ class Fetcher:
     def apply_cached(self):
         """Write credits for every album whose release is already cached but
         has no MusicBrainz credits yet (new folders of a known release, or a
-        rebuilt index)."""
+        rebuilt index); for every album, once, after CREDITS_VERSION changes."""
         con = self.db.con
+        redo = str(self.db.get_meta("credits_version", "")) != str(CREDITS_VERSION)
         rows = con.execute(
             "SELECT a.id, c.json FROM albums a JOIN mb_cache c "
             "ON c.kind='release' AND c.mbid=a.release_mbid AND c.status=200 "
-            "WHERE NOT EXISTS (SELECT 1 FROM credits WHERE album_id=a.id AND source='mb')"
-        ).fetchall()
+            "WHERE ? OR NOT EXISTS (SELECT 1 FROM credits WHERE album_id=a.id AND source='mb')",
+            (redo,)).fetchall()
+        if redo:
+            # credits of a release an album was since moved away from
+            with con:
+                con.execute("DELETE FROM credits WHERE source='mb' AND album_id NOT IN "
+                            "(SELECT a.id FROM albums a JOIN mb_cache c ON c.kind='release' "
+                            "AND c.mbid=a.release_mbid AND c.status=200)")
         for r in rows:
             apply_release(self.db, r["id"], json.loads(r["json"]))
+        if redo:
+            self.db.set_meta("credits_version", CREDITS_VERSION)
         return len(rows)
 
     def fetch_one(self, mbid):

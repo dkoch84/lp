@@ -327,6 +327,21 @@ def test_apply_release_matches_tracks_and_skips_ones_not_here(library, db):
     assert "Val Voice" not in {r["person"] for r in rows}
 
 
+def test_a_merged_recording_matches_by_position_when_title_or_length_agrees(library, db):
+    scan(db, str(library))
+    album_id = db.con.execute("SELECT id FROM albums WHERE release_mbid=?", (REL,)).fetchone()[0]
+
+    def vocalists(title, length):
+        data = _release_json()
+        data["media"][0]["tracks"][2].update(title=title, length=length)   # "Ajar", 0.1 s
+        mb.apply_release(db, album_id, data)
+        return db.con.execute("SELECT COUNT(*) FROM credits WHERE person='Val Voice'").fetchone()[0]
+    assert vocalists("AJAR!", 200000) == 1
+    assert vocalists("Ajar (remastered)", 2000) == 1
+    assert vocalists("Ajar (live)", 200000) == 0
+    assert vocalists("Ajar (live)", None) == 0
+
+
 class _Res(io.BytesIO):
     status = 200
 
@@ -378,6 +393,60 @@ def test_fetcher_fills_credits_and_remembers_misses(library, db):
     assert f.status()["done"] == 1 and f.status()["failed"] == 1
     assert f.pending() == []               # the 404 is remembered too
     assert db.con.execute("SELECT COUNT(*) FROM credits WHERE source='mb'").fetchone()[0] == 5
+
+
+def _mb_credits(db, release):
+    return db.con.execute(
+        "SELECT COUNT(*), COUNT(c.track_id) FROM credits c JOIN albums a ON a.id=c.album_id "
+        "WHERE c.source='mb' AND a.release_mbid=?", (release,)).fetchone()[:]
+
+
+def _retag(library, *frames):
+    folder = library / "Glass Bell" / "2019 - Mirror"
+    for p in folder.glob("*.wav"):
+        f = WAVE(str(p))
+        for frame in frames:
+            f.tags.add(frame)
+        f.save()
+        os.utime(p, (5, 5))
+
+
+def test_a_retagged_album_keeps_its_musicbrainz_credits(library, db):
+    scan(db, str(library))
+    mb.store(db, "release", REL, 200, _release_json())
+    mb.Fetcher(db, None).apply_cached()
+    assert _mb_credits(db, REL) == (5, 3)
+    _retag(library, TALB(encoding=3, text="Mirror, Mirror"))
+    assert scan(db, str(library))["read"] == 1
+    assert db.con.execute("SELECT title FROM albums WHERE release_mbid=?",
+                          (REL,)).fetchone()[0] == "Mirror, Mirror"
+    assert _mb_credits(db, REL) == (5, 3)
+    scan(db, str(library), full=True)
+    assert _mb_credits(db, REL) == (5, 3)
+
+
+def test_an_album_moved_to_another_release_drops_the_old_credits(library, db):
+    scan(db, str(library))
+    mb.store(db, "release", REL, 200, _release_json())
+    mb.Fetcher(db, None).apply_cached()
+    other = "33333333-3333-3333-3333-333333333333"
+    _retag(library, TXXX(encoding=3, desc="MusicBrainz Album Id", text=other))
+    scan(db, str(library))
+    assert db.con.execute("SELECT COUNT(*) FROM credits WHERE source='mb'").fetchone()[0] == 0
+    assert other in mb.Fetcher(db, None).pending()
+
+
+def test_credits_lost_to_older_rescans_come_back_once(library, db):
+    scan(db, str(library))
+    mb.store(db, "release", REL, 200, _release_json())
+    f = mb.Fetcher(db, None)
+    f.apply_cached()
+    with db.con:
+        db.con.execute("DELETE FROM credits WHERE source='mb' AND track_id IS NOT NULL")
+        db.con.execute("DELETE FROM meta WHERE key='credits_version'")
+    assert f.apply_cached() == 1
+    assert _mb_credits(db, REL) == (5, 3)
+    assert f.apply_cached() == 0
 
 
 # --- API ---
