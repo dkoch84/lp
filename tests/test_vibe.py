@@ -6,6 +6,7 @@ vectors, and the ranking and the API are checked on those.
 """
 import html
 import json
+import os
 import time
 
 import numpy as np
@@ -143,7 +144,7 @@ def heard(tmp_path):
                   title=title, rg_mbid=f"rg-{i}")
         lib[i] = path
     db.con.commit()
-    near = base[0] + 0.05 * rng.normal(size=DIM)         # Pijn's Album 0, nearly
+    near = base[0] + 0.2 * rng.normal(size=DIM)          # Pijn's Album 0, nearly
     vibe.save(db, "bc:https://a.bandcamp.com/album/twin", _found(near), source="bandcamp",
               artist="Twin Band", title="Twin", url="https://a.bandcamp.com/album/twin", art="9")
     vibe.save(db, "bc:https://c.bandcamp.com/album/other", _found(base[0] + 0.3 * rng.normal(size=DIM)),
@@ -168,6 +169,63 @@ def test_the_album_that_sounds_like_this_one_comes_first(heard):
     assert "Album 2" not in titles                # owned already, whoever made it
     # this album's own band never; another band you have, now and then
     assert "Unowned Conjurer" in titles and all(x["artist"] != "Pijn" for x in got["albums"])
+
+
+def test_an_album_you_have_never_comes_back_under_another_name(heard):
+    """A split credited the other way round, or the same record under another
+    name (the same sound), is still the album you have."""
+    db, lib = heard
+    rng = np.random.default_rng(11)
+    mine = rng.normal(size=DIM)
+    db.con.execute("INSERT INTO albums (id, path, title, artist) VALUES "
+                   "(11, '/m/split', 'Curse These Metal Hands', 'Pijn & Conjurer')")
+    db.con.commit()
+    vibe.save(db, vibe.lib_key("/m/split"), _found(mine), source="file",
+              artist="Pijn & Conjurer", title="Curse These Metal Hands")
+    # credited the other way round, heard from a different master
+    vibe.save(db, "bc:https://s.bandcamp.com/album/curse",
+              _found(mine + 0.3 * rng.normal(size=DIM)), source="bandcamp",
+              artist="Conjurer and Pijn", title="Curse These Metal Hands")
+    # Album 3 again, under names nobody would match
+    vibe.save(db, "bc:https://r.bandcamp.com/album/re",
+              _found(vibe.load(db)[vibe.lib_key(lib[3])]["vec"] * 1.01),
+              source="bandcamp", artist="Somebody Else", title="Remastered Retitled")
+    c = TestClient(create_app(db))
+    got = [x["title"] for x in c.get("/api/vibe/album/11").json()["albums"]]
+    assert got and "Curse These Metal Hands" not in got
+    got = [x["title"] for x in c.get("/api/vibe/album/4").json()["albums"]]
+    assert got and "Remastered Retitled" not in got
+    assert vibe.name_key("Pijn & Conjurer") == vibe.name_key("Conjurer and Pijn")
+
+
+def test_styles_you_are_not_into_hold_an_album_back(heard, tmp_path):
+    """Two albums as close to Pijn's Album 0; the one that is mostly
+    hardcore comes first until you say you are not into hardcore."""
+    db, _ = heard
+    classes = [f"Rock---Style {i}" for i in range(400)]
+    classes[7] = "Rock---Hardcore"
+    models = tmp_path / "models"
+    models.mkdir()
+    (models / (os.path.basename(vibe.EFFNET) + ".json")).write_text(json.dumps({"classes": classes}))
+    rng = np.random.default_rng(5)
+    base = vibe.load(db)[vibe.lib_key("/m/Pijn/Album 0")]["vec"]
+    for name, hc, noise in (("Loud", 0.6, 0.25), ("Wide", 0.0, 0.3)):
+        found = _found(base + noise * rng.normal(size=DIM))
+        found["styles"] = np.zeros(400, np.float16)
+        found["styles"][7] = hc
+        vibe.save(db, f"bc:https://{name.lower()}.bandcamp.com/album/x", found,
+                  source="bandcamp", artist=name, title=name)
+    def first(not_into):
+        sp = vibe.Space(db, str(models), not_into)
+        ranked = sp.match(sp.u[vibe.lib_key("/m/Pijn/Album 0")], exclude_artists={"pijn"})
+        names = [sp.rows[k]["artist"] for _, k in ranked]
+        return names.index("Loud") < names.index("Wide")
+    assert first(())
+    assert not first(["Hardcore"])
+    # and the page asking for it gets plain numbers
+    cfg = {"vibe": {"models_dir": str(models), "not_into": ["hardcore"]}}
+    got = TestClient(create_app(db, cfg)).get("/api/vibe/album/1")
+    assert got.status_code == 200 and isinstance(got.json()["albums"][0]["score"], float)
 
 
 def test_bands_you_may_like_are_never_bands_you_have(heard):

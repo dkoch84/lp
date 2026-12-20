@@ -27,6 +27,13 @@ _shot_art.png
 .pytest_cache/
 # lp-studio local template saves (user-generated; not shared yet)
 lpstudio/templates/
+# Arch packaging: local publish target and makepkg leftovers
+pkg/arch/release.local
+pkg/arch/*/src/
+pkg/arch/*/pkg/
+pkg/arch/*/*.pkg.tar*
+pkg/arch/*/lp-*.tar.gz
+pkg/arch/.lp-*.tar.gz
 # test scratch files (tests/conftest.py points TMPDIR here, never /tmp)
 .test-tmp/
 # lp-discover deploy settings (hostnames, addresses): never committed

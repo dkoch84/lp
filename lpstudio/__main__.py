@@ -48,6 +48,7 @@ def main():
     app = QGuiApplication.instance() or QGuiApplication(sys.argv)
     app.setOrganizationName("lp-studio")
     app.setApplicationName("lp-studio")
+    app.setDesktopFileName("lp-studio")
     controller = StudioController()
     engine = build_engine(controller)    # noqa: F841 (the engine must outlive app.exec)
     return app.exec()

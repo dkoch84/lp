@@ -33,6 +33,7 @@ from pygame._sdl2 import video as sdl2_video
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from lp.display import Display
+from lpcore.vinyl.catalog import SCREEN_ARMS, SCREEN_BACKGROUNDS, SCREEN_FONTS, SCREEN_LAYOUTS
 from lpcore.vinyl.settings import VinylSettings
 
 
@@ -130,6 +131,15 @@ def add_look_arguments(ap):
                     help="the frame behind everything: auto or #rrggbb")
     ap.add_argument('--panel-color', default='auto',
                     help="the panel beside the art: auto or #rrggbb")
+    ap.add_argument('--layout', default=VinylSettings.layout, choices=list(SCREEN_LAYOUTS),
+                    help='where the cover, words and record go')
+    ap.add_argument('--background', default=VinylSettings.background,
+                    choices=list(SCREEN_BACKGROUNDS),
+                    help="behind the record, coloured from the cover ('plain' is the panel colour)")
+    ap.add_argument('--font', default=VinylSettings.font, choices=list(SCREEN_FONTS),
+                    help='typeface of the artist, album and track')
+    ap.add_argument('--arm', default=VinylSettings.arm, choices=list(SCREEN_ARMS),
+                    help='the tonearm')
 
 
 def settings_from_args(args):
@@ -137,6 +147,8 @@ def settings_from_args(args):
                          label_text=args.label_text).update(
         effects=[e for e in args.effects.split(',') if e], grooves=args.grooves,
         frame_color=args.frame_color, panel_color=args.panel_color,
+        layout=args.layout, background=args.background, font=args.font,
+        arm=args.arm,
         label_font=args.label_font, artist_color=args.artist_color,
         album_color=args.album_color)
 

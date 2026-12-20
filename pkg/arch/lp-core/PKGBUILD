@@ -1,0 +1,39 @@
+# Maintainer: Daniel Koch <dkoch84@gmail.com>
+pkgname=lp-core
+pkgver=0.r106
+pkgrel=1
+pkgdesc="Shared engine for lp-deck and lp-studio: the vinyl renderer, its pre-rendered styles and playback"
+arch=('x86_64')
+url="https://github.com/dkoch84/lp"
+license=('GPL-3.0-or-later')
+# pygame-ce and python-vlc are not in the Arch repos, so they are bundled under
+# /usr/lib/lp/vendor. pygame-ce is a compiled wheel for one Python minor
+# version, hence the upper bound: a Python upgrade needs a rebuild.
+depends=('python>=3.14' 'python<3.15' 'python-numpy' 'python-yaml' 'python-mutagen'
+         'python-pylast' 'vlc')
+makedepends=('python-pip')
+options=('!debug' '!strip')
+# pkg/arch/release writes this tarball from a snapshot of the working tree.
+source=("lp-$pkgver.tar.gz")
+sha256sums=('SKIP')
+
+_vendor=('pygame-ce==2.5.8' 'python-vlc==3.0.21203')
+
+build() {
+    rm -rf "$srcdir/vendor"
+    /usr/bin/python3 -m pip install --quiet --disable-pip-version-check --no-deps \
+        --no-compile --target "$srcdir/vendor" "${_vendor[@]}"
+}
+
+package() {
+    cd "lp-$pkgver"
+    local lib="$pkgdir/usr/lib/lp"
+    install -dm755 "$lib"
+    cp -r --no-preserve=mode lpcore "$lib/"
+    cp -r --no-preserve=mode "$srcdir/vendor" "$lib/vendor"
+    rm -rf "$lib/vendor/bin"
+    # lpcore.version reads the release name from here when there is no .git.
+    install -m644 RELEASE "$lib/RELEASE"
+    /usr/bin/python3 -m compileall -q -s "$pkgdir" -p / "$lib"
+    install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

@@ -237,3 +237,43 @@ GROOVE_SHADOW = (0, 0, 0, 30)          # normal alpha
 GROOVE_AUTO_LUMA_SPLIT = 115
 AUTO_LIGHT_BODY_GROOVE = (0, 0, 0, 9)
 AUTO_DARK_BODY_GROOVE = (255, 255, 255, 35)
+
+# The kiosk's screen around the record (lp/scene.py draws these). Ids and the
+# names the web UI shows; the first of each is how the kiosk has always looked.
+SCREEN_LAYOUTS = {
+    'side': 'Side by side',
+    'fade': 'Fade',
+    'sleeve': 'Sleeve',
+}
+SCREEN_BACKGROUNDS = {
+    'plain': 'Plain',
+    'tint': 'Tint',
+    'afterglow': 'Afterglow',
+    'glass': 'Glass',
+    'paper': 'Paper',
+    'block': 'Block',
+}
+SCREEN_FONTS = {
+    'classic': 'Classic',
+    'figtree': 'Figtree',
+    'bricolage': 'Bricolage',
+    'space': 'Space Grotesk',
+    'outfit': 'Outfit',
+    'instrument': 'Instrument Serif',
+    'fraunces': 'Fraunces',
+    'league': 'League Gothic',
+}
+
+# What reads the record (lp/arms.py).
+SCREEN_ARMS = {
+    'line': 'Thin line',
+    'aluminium': 'Aluminium',
+    's-curve': 'S-curve',
+    'carbon': 'Carbon',
+    'walnut': 'Walnut & brass',
+    'linear': 'Linear tracker',
+    'flat': 'Flat',
+    'accent': 'Cover colour',
+    'laser': 'Laser',
+    'groove': 'Groove light',
+}

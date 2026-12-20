@@ -1,6 +1,8 @@
+import functools
 import mimetypes
 import os
 import threading
+from urllib.parse import quote
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.staticfiles import StaticFiles
@@ -8,7 +10,9 @@ from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel
 
 from lpcore.vinyl.settings import VinylSettings
-from lpcore.vinyl.catalog import LABEL_TEXT_MODES, DECOR_EMOJI
+from lpcore.vinyl.catalog import (
+    DECOR_EMOJI, LABEL_TEXT_MODES, SCREEN_ARMS, SCREEN_BACKGROUNDS, SCREEN_FONTS, SCREEN_LAYOUTS)
+from lp import arms, scene
 from lp.queue import AlbumQueue
 from lp.looks import Looks
 
@@ -55,6 +59,14 @@ class LabelRequest(BaseModel):
 class ColorsRequest(BaseModel):
     frame_color: str | None = None
     panel_color: str | None = None
+    scope: str = 'global'
+
+
+class ScreenRequest(BaseModel):
+    layout: str | None = None
+    background: str | None = None
+    font: str | None = None
+    arm: str | None = None
     scope: str = 'global'
 
 
@@ -686,6 +698,81 @@ def create_app(player, library, static_dir, scrobbler=None, display=None,
         _edit(req.scope, frame_color=req.frame_color, panel_color=req.panel_color)
         return {"frame_color": settings.frame_color, "panel_color": settings.panel_color}
 
+    # --- The screen around the record: layout, background, font (lp/scene.py) ---
+
+    @functools.lru_cache(maxsize=4)
+    def _screen_swatches(cover_path, _mtime, panel):
+        cover = scene.load_cover(cover_path)
+        pal = scene.cover_palette(cover)
+        swatches = {kind: scene.swatch(kind, cover, pal, panel) for kind in SCREEN_BACKGROUNDS}
+        for swatch in swatches.values():          # the arm's colour depends on what is behind it
+            ground = scene.parse_color(swatch['stops'][0], panel)
+            swatch['arm'] = bytes(arms.accent_color(pal, ground)).hex()
+            swatch['light'] = bytes(arms.accent_color(pal)).hex()
+        return swatches
+
+    def _screen_state():
+        return {"layout": settings.layout, "background": settings.background,
+                "font": settings.font, "arm": settings.arm}
+
+    def _preview_album():
+        """The album the screen previews are drawn with: the one playing, or
+        with nothing on, the last one played, a favorite, or any with a cover."""
+        def candidates():
+            if looks.current:
+                yield library.get_album_by_path(looks.current)
+                return
+            by_name = {(a.artist, a.folder_name): a for a in library.albums_by_path.values()}
+            if state:
+                for entry in state.get_recent_albums() + state.get_favorite_albums():
+                    yield by_name.get((entry['artist'], entry['folder']))
+            yield from by_name.values()
+        for album in candidates():
+            path = getattr(album, 'cover_path', None)
+            if path and os.path.isfile(path):
+                return album, path
+        return None, None
+
+    @app.get("/api/settings/screen")
+    def get_screen():
+        """What is chosen, what there is to choose, and what each background
+        looks like for a real album, so the page can draw previews."""
+        album, path = _preview_album()
+        panel = scene.parse_color(settings.panel_color, scene.PANEL_BG)
+        swatches = _screen_swatches(path, os.path.getmtime(path) if path else 0, panel)
+
+        def listed(names):
+            return [{"id": k, "label": v} for k, v in names.items()]
+        return {**_screen_state(),
+                "layouts": listed(SCREEN_LAYOUTS),
+                "backgrounds": [{**o, "swatch": swatches[o["id"]]}
+                                for o in listed(SCREEN_BACKGROUNDS)],
+                "fonts": [{"id": k, "label": v, "file": scene.FACES[k].artist[0],
+                           "upper": scene.FACES[k].upper} for k, v in SCREEN_FONTS.items()],
+                "arms": [{**o, "image": f"/api/settings/screen/arm/{o['id']}.png"
+                          + (f"?color={swatches[settings.background]['light' if o['id'] == 'groove' else 'arm']}"
+                             if o["id"] in arms.COLOURED else "")} for o in listed(SCREEN_ARMS)],
+                "presets": [{"id": k, "label": label, "layout": layout,
+                             "background": background, "font": font}
+                            for k, (label, layout, background, font) in scene.PRESETS.items()],
+                "cover": (f"/api/albums/{quote(album.artist, safe='')}/"
+                          f"{quote(album.folder_name, safe='')}/cover?size=thumb"
+                          if path else None)}
+
+    @app.get("/api/settings/screen/arm/{kind}.png")
+    def arm_picture(kind: str, color: str = ''):
+        if kind not in SCREEN_ARMS:
+            raise HTTPException(404, "No such arm")
+        accent = scene.parse_color('#' + color, arms.PLAIN_ACCENT)
+        return Response(arms.picture(kind, accent), media_type="image/png",
+                        headers={"Cache-Control": "no-cache"})
+
+    @app.post("/api/settings/screen")
+    def set_screen(req: ScreenRequest):
+        _edit(req.scope, layout=req.layout, background=req.background, font=req.font,
+              arm=req.arm)
+        return _screen_state()
+
     # --- Looks: which album is on, and whether it keeps its own look ---
 
     @app.get("/api/settings/looks")
@@ -848,6 +935,9 @@ def create_app(player, library, static_dir, scrobbler=None, display=None,
     _prewarm_thumbs()
 
     # --- Static files ---
+
+    # The screen fonts, so the vinyl page can show each in itself.
+    app.mount("/fonts", _RevalidatedStaticFiles(directory=scene.FONT_DIR), name="fonts")
 
     if os.path.isdir(static_dir):
         app.mount("/", _RevalidatedStaticFiles(directory=static_dir, html=True), name="static")

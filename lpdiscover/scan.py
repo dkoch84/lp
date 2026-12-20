@@ -56,12 +56,21 @@ def _mtime(path):
 # Bump when what is read from tags changes: the next scan rereads everything.
 INDEX_VERSION = 2
 
+# A scan that would drop more than this share of a library at least
+# MASS_MIN albums big keeps them instead: an unmounted or half-mounted music
+# share reads as missing folders, not as albums deleted. Emptying the whole
+# index is held back at any size.
+MASS_SHARE = 0.5
+MASS_MIN = 20
 
-def scan(db, root, covers_dir=None, progress=None, full=False):
+
+def scan(db, root, covers_dir=None, progress=None, full=False, force=False):
     """Bring the index in line with the folder tree under root.
 
-    Returns {"albums", "read", "removed"}: albums found, album folders whose
-    tags were (re)read, and albums dropped because their folder is gone.
+    Returns {"albums", "read", "removed", "held"}: albums found, album
+    folders whose tags were (re)read, albums dropped because their folder is
+    gone, and why missing albums were kept instead ('' when none were). An
+    empty or mostly missing tree is held back (see MASS_SHARE) unless force.
     progress(done, total) is called as folders are visited."""
     con = db.con
     if str(db.get_meta("index_version", "")) != str(INDEX_VERSION):
@@ -84,6 +93,9 @@ def scan(db, root, covers_dir=None, progress=None, full=False):
         _index_album(con, folder, paths, current, covers_dir, now)
         read += 1
     gone = [p for p in known if p not in folders]
+    held = "" if force else _hold(root, len(known), len(gone))
+    if held:
+        gone = []
     with con:
         for p in gone:
             con.execute("DELETE FROM albums WHERE path=?", (p,))
@@ -91,7 +103,21 @@ def scan(db, root, covers_dir=None, progress=None, full=False):
         progress(total, total)
     db.set_meta("scanned_at", time.time())
     db.set_meta("index_version", INDEX_VERSION)
-    return {"albums": total, "read": read, "removed": len(gone)}
+    return {"albums": total, "read": read, "removed": len(gone), "held": held}
+
+
+def _hold(root, known, gone):
+    """Why removing gone of known albums looks like a missing share, not a
+    deletion: '' when it does not."""
+    if not gone:
+        return ""
+    if not os.path.isdir(root):
+        return f"{root} is missing: kept {gone} albums"
+    if gone == known:
+        return f"no albums under {root}: kept all {gone}"
+    if known >= MASS_MIN and gone > known * MASS_SHARE:
+        return f"{gone} of {known} albums missing under {root}: kept them"
+    return ""
 
 
 def _index_album(con, folder, paths, mtimes, covers_dir, now):

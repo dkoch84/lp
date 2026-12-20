@@ -12,8 +12,10 @@ getting it wrong is silent: a fixture that insists on channel="chrome" SKIPS on
 a box with only Playwright's bundled browser, so the browser tests quietly do
 not run and the suite still reports green.
 """
+import gc
 import os
 import re
+import sys
 import tempfile
 
 import pytest
@@ -59,6 +61,61 @@ def pytest_collection_modifyitems(items):
     for item in items:
         for mark in _marks_for(str(item.path)):
             item.add_marker(getattr(pytest.mark, mark))
+
+
+# Qt objects must die on the thread that owns them (the main thread here).
+# A test that drops a Controller leaves it in a reference cycle, and Python's
+# cyclic GC runs on whichever thread happens to allocate next: in a full run
+# that is often a uvicorn server thread left behind by a kiosk web test. The
+# Controller's QFileSystemWatcher was then destroyed off the main thread, its
+# inotify fd closed while the main loop still polled it, and every
+# processEvents() spun forever printing "QSocketNotifier: Invalid socket ...,
+# disabling..." into pytest's capture file until the disk filled. So for Qt
+# tests the cyclic GC is off while they run, and the garbage is collected
+# here, on the main thread, once their fixtures are torn down.
+@pytest.fixture(autouse=True)
+def _qt_garbage_dies_on_the_main_thread(request):
+    node = request.node
+    if not (node.get_closest_marker("deck") or node.get_closest_marker("studio")):
+        yield
+        return
+    gc.disable()
+    try:
+        yield
+    finally:
+        gc.collect()
+        gc.enable()
+
+
+# A safety net in case anything ever spins like that again: a Qt message that
+# repeats without end aborts the run with a one-line explanation instead of
+# writing gigabytes of the same line.
+_QT_REPEAT_LIMIT = 200
+_qt_last = {"msg": None, "n": 0}
+
+
+def _qt_message_guard(mode, context, message):
+    if message == _qt_last["msg"]:
+        _qt_last["n"] += 1
+    else:
+        _qt_last["msg"], _qt_last["n"] = message, 1
+    n = _qt_last["n"]
+    if n <= 3:
+        sys.stderr.write(message + "\n")
+    elif n == _QT_REPEAT_LIMIT:
+        sys.stderr.write(f"\nconftest: Qt printed this {n} times in a row, so the event "
+                         f"loop is spinning; stopping the run before it fills the disk:\n"
+                         f"  {message}\n")
+        sys.stderr.flush()
+        os._exit(70)
+
+
+def pytest_sessionstart(session):
+    try:
+        from PySide6.QtCore import qInstallMessageHandler
+    except ImportError:                  # the kiosk has no Qt
+        return
+    qInstallMessageHandler(_qt_message_guard)
 
 
 @pytest.fixture(scope="session")

@@ -25,6 +25,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from lpdiscover import info
+from lpdiscover import listens
 from lpdiscover import mb
 from lpdiscover import outside
 from lpdiscover import thumbs
@@ -62,7 +63,7 @@ FACETS = ("genre", "decade", "label", "type", "media")
 CAA = "https://coverartarchive.org/release-group/{}/front-250"
 # For "albums like this one": how much each kind of tie to its artist says
 # about the sound. A side project often sounds like something else.
-SOUNDS_LIKE = {"similar": 1.0, "tour": 0.7, "member": 0.3, "festival": 0.25}
+SOUNDS_LIKE = {"similar": 1.0, "fans": 1.0, "tour": 0.7, "member": 0.3, "festival": 0.25}
 LESSER = 25000          # listeners on ListenBrainz below which an artist counts as lesser known
 
 # Where to hear someone, by the host of a MusicBrainz URL relation. Only
@@ -370,6 +371,18 @@ def create_app(db, cfg=None, fetcher=None, web_dir=None, scanner=None, scout=Non
                 and (artist is None or a["artist"] == artist)]
         rows = _sort_albums(rows, sort)
         return rows[:limit] if limit else rows
+
+    @app.get("/api/albums/listened")
+    def listened(limit: int = 24):
+        """Library albums played lately (from your ListenBrainz listens),
+        newest first, each with when: listens.recent_albums."""
+        played = listens.recent_albums(db, limit=max(1, min(limit, 200)))
+        if not played:
+            return []
+        when = dict(played)
+        rows = {a["id"]: a for a in albums_where(
+            f"a.id IN ({','.join('?' * len(when))})", tuple(when))}
+        return [{**rows[i], "listened": at} for i, at in played if i in rows]
 
     @app.get("/api/albums/facets")
     def facets(label: str = None, decade: str = None, genre: str = None, type: str = None,
@@ -805,7 +818,8 @@ def create_app(db, cfg=None, fetcher=None, web_dir=None, scanner=None, scout=Non
     def beyond(album_id: int, limit: int = 12):
         """Albums outside the library for someone who likes this one: the
         best album of each artist that came up through this album's
-        artist (similar, toured with, a member's other band), ranked by
+        artist (similar, toured with, a member's other band, bought by its
+        fans on Bandcamp), ranked by
         that link, held back by fame and lifted by genres in common with
         this album. Artists not fetched yet are handed to the scout, and
         pending says how many."""
@@ -845,6 +859,8 @@ def create_app(db, cfg=None, fetcher=None, web_dir=None, scanner=None, scout=Non
                 why = f"{member['name']} of {member['of']['name']}"
             elif strongest == "tour":
                 why = f"Toured with {a['artist']}"
+            elif strongest == "fans":
+                why = f"{a['artist']} fans bought it"
             elif strongest == "festival":
                 why = f"Shared a bill with {a['artist']}"
             else:
@@ -872,8 +888,9 @@ def create_app(db, cfg=None, fetcher=None, web_dir=None, scanner=None, scout=Non
             cached = space_cache["space"]
             fresh = time.monotonic() - space_cache["at"] < 60
             if cached is None or (space_cache["mark"] != mark and not fresh):
-                models = (cfg.get("vibe") or {}).get("models_dir")
-                space_cache.update(space=vibe.Space(db, models), mark=mark,
+                v = cfg.get("vibe") or {}
+                space_cache.update(space=vibe.Space(db, v.get("models_dir"), v.get("not_into") or ()),
+                                   mark=mark,
                                    at=time.monotonic())
             return space_cache["space"]
 
@@ -911,7 +928,7 @@ def create_app(db, cfg=None, fetcher=None, web_dir=None, scanner=None, scout=Non
             vibes.want([key])
         if not sp.ready or key not in sp.u:
             return {"albums": [], "state": vibe_state(sp)}
-        ranked = sp.match(sp.u[key], exclude_artists={outside.norm(a["artist"])})
+        ranked = sp.match(sp.u[key], exclude_artists={outside.norm(a["artist"]), vibe.name_key(a["artist"])})
         return {"albums": [vibe_card(sp, k, score, against=key) for score, k in ranked[:limit]],
                 "words": sp.words(key), "state": vibe_state(sp)}
 

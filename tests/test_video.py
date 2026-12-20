@@ -25,6 +25,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from lp import video
 from lp.video import AlbumPlan, audio_command, compose_command, spin_clip_command
+from lpcore.vinyl.settings import VinylSettings
 
 TRACKS = [
     {'title': 'Canyons', 'artist': 'Howling Giant', 'album': 'Crucible & Ruin',
@@ -203,7 +204,9 @@ def _tone(path, seconds, hz):
 
 
 @pytest.mark.skipif(not shutil.which('ffmpeg'), reason='ffmpeg not installed')
-def test_a_tiny_album_renders_end_to_end(tmp_path):
+@pytest.mark.parametrize('look', [{}, {'layout': 'sleeve', 'background': 'paper', 'font': 'outfit'},
+                                  {'arm': 's-curve'}])
+def test_a_tiny_album_renders_end_to_end(tmp_path, look):
     from lp.video import encoder_works
     codec = 'hevc' if encoder_works('libx265') else 'h264' if encoder_works('libx264') else None
     if codec is None:
@@ -217,7 +220,8 @@ def test_a_tiny_album_renders_end_to_end(tmp_path):
     ]
     out = str(tmp_path / 'tiny.mp4')
     frames = video.render(AlbumPlan(tracks, album_dir=str(tmp_path)), out,
-                          width=160, height=90, fps=10, codec=codec, log=lambda *_: None)
+                          width=160, height=90, fps=10, codec=codec,
+                          settings=VinylSettings(**look), log=lambda *_: None)
 
     assert frames == 12
     assert os.path.getsize(out) > 0

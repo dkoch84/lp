@@ -1,0 +1,5 @@
+#!/bin/sh
+# Templates save under $XDG_DATA_HOME/lp-studio. Ship writes a style into an
+# lp checkout, so it is enabled only when LP_REPO names one.
+export PYTHONPATH="/usr/lib/lp:/usr/lib/lp/vendor${PYTHONPATH:+:$PYTHONPATH}"
+exec /usr/bin/python3 -m lpstudio "$@"

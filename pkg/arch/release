@@ -1,0 +1,150 @@
+#!/usr/bin/env bash
+# Build the lp-core, lp-deck and lp-studio packages and, optionally, publish
+# them to a pacman repo.
+#
+# Usage: pkg/arch/release [--bump-rel] [--repo DIR]
+#   --bump-rel  increment pkgrel before building (a rebuild of the same commit)
+#   --repo DIR  publish into the pacman repo directory DIR
+#
+# pkgver is 0.r<commit count>, set here in all three PKGBUILDs so they always
+# agree (lp-deck and lp-studio depend on lp-core of the same version). A new
+# commit resets pkgrel to 1.
+#
+# The source is archived from the WORKING TREE (via `git stash create`), not
+# from HEAD, so uncommitted work is what ships; untracked files do not, so
+# stage new files first.
+#
+# Publishing is optional. Point it at a pacman repo directory with --repo, with
+# LP_PACMAN_REPO, or from pkg/arch/release.local (untracked; see
+# release.local.example). With none set, the packages stay in pkg/arch/<name>/
+# for pacman -U.
+set -euo pipefail
+
+PROJ="$(cd "$(dirname "$0")/../.." && pwd)"
+ARCH_DIR="$PROJ/pkg/arch"
+PKGS=(lp-core lp-deck lp-studio)
+
+# The environment wins over release.local, so an explicit LP_PACMAN_REPO on
+# the command line is never overridden into publishing to the real repo.
+env_repo="${LP_PACMAN_REPO:-}"
+env_db="${LP_PACMAN_DB:-}"
+# shellcheck source=/dev/null
+[ -f "$ARCH_DIR/release.local" ] && source "$ARCH_DIR/release.local"
+[ -n "$env_repo" ] && LP_PACMAN_REPO="$env_repo"
+[ -n "$env_db" ] && LP_PACMAN_DB="$env_db"
+
+bump_rel=0
+repo_dir="${LP_PACMAN_REPO:-}"
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --bump-rel) bump_rel=1 ;;
+        --repo) shift; repo_dir="${1:-}" ;;
+        *) echo "usage: pkg/arch/release [--bump-rel] [--repo DIR]" >&2; exit 2 ;;
+    esac
+    shift
+done
+
+# A repo's database is named after the repo, so there is no sensible default:
+# take it from the environment, or infer it when the directory holds one.
+resolve_db() {
+    local dir="$1" found
+    if [ -n "${LP_PACMAN_DB:-}" ]; then
+        echo "$LP_PACMAN_DB"
+        return 0
+    fi
+    mapfile -t found < <(find "$dir" -maxdepth 1 -name '*.db.tar.*' ! -name '*.old' -printf '%f\n' 2>/dev/null)
+    if [ "${#found[@]}" = 1 ]; then
+        echo "${found[0]}"
+        return 0
+    fi
+    echo "cannot tell which database to index in $dir; set LP_PACMAN_DB" >&2
+    return 1
+}
+
+# The repo directory may be served live, so every intermediate state must be
+# one a client survives: land the bytes under a dot-name and rename into place
+# (pacman never requests a file the database does not name), add and index
+# before deleting previous builds, and delete by "everything but what was just
+# added". The [0-9] keeps lp-deck-* from matching another lp-deck-something.
+part=""
+cleanup() { [ -n "$part" ] && rm -f "$part"; return 0; }
+trap cleanup EXIT
+trap 'cleanup; trap - INT;  kill -INT  $$' INT
+trap 'cleanup; trap - TERM; kill -TERM $$' TERM
+
+publish() {
+    local db built base name landed=()
+    db=$(resolve_db "$repo_dir") || return 1
+    rm -f "$repo_dir"/.*.part 2>/dev/null || true
+    for built in "$@"; do
+        base=$(basename "$built")
+        part="$repo_dir/.$base.part"
+        cp "$built" "$part"
+        mv "$part" "$repo_dir/$base"
+        part=""
+        landed+=("$repo_dir/$base")
+    done
+    repo-add "$repo_dir/$db" "${landed[@]}"
+    for built in "$@"; do
+        base=$(basename "$built")
+        name=${base%-*-*-*}
+        find "$repo_dir" -maxdepth 1 -name "$name-[0-9]*.pkg.tar*" ! -name "$base*" -delete
+        echo "==> published $base"
+    done
+}
+
+ver="0.r$(git -C "$PROJ" rev-list --count HEAD)"
+old_ver=$(grep '^pkgver=' "$ARCH_DIR/lp-core/PKGBUILD" | cut -d= -f2)
+rel=$(grep '^pkgrel=' "$ARCH_DIR/lp-core/PKGBUILD" | cut -d= -f2)
+if [ "$ver" != "$old_ver" ]; then
+    rel=1
+elif [ "$bump_rel" = 1 ]; then
+    rel=$((rel + 1))
+fi
+for p in "${PKGS[@]}"; do
+    sed -i -e "s/^pkgver=.*/pkgver=$ver/" -e "s/^pkgrel=.*/pkgrel=$rel/" "$ARCH_DIR/$p/PKGBUILD"
+done
+echo "==> lp $ver-$rel"
+
+if [ -n "$repo_dir" ] && compgen -G "$repo_dir/lp-core-$ver-$rel-*.pkg.tar*" > /dev/null; then
+    echo "lp-core $ver-$rel is already in $repo_dir; rerun with --bump-rel" >&2
+    exit 1
+fi
+
+# `git stash create` snapshots the working tree as a dangling commit, or
+# prints nothing when the tree is clean.
+tree=$(git -C "$PROJ" stash create)
+dirty=1
+[ -n "$tree" ] || { tree=$(git -C "$PROJ" rev-parse HEAD); dirty=0; }
+release=$(git -C "$PROJ" describe --tags --abbrev=0 2>/dev/null || echo unreleased)
+echo "==> snapshot ${tree:0:12} (dirty=$dirty, release $release)"
+
+tarball="lp-$ver.tar.gz"
+tmp_tar="$ARCH_DIR/.$tarball"
+git -C "$PROJ" archive --prefix="lp-$ver/" \
+    --add-virtual-file="lp-$ver/RELEASE:$release"$'\n' -o "$tmp_tar" "$tree"
+
+built=()
+for p in "${PKGS[@]}"; do
+    dir="$ARCH_DIR/$p"
+    (
+        cd "$dir"
+        rm -rf src pkg ./*.pkg.tar* lp-*.tar.gz
+        cp "$tmp_tar" "$tarball"
+        # -d: no dependency install through pacman (that needs root); pacman
+        # checks them at install time.
+        makepkg -df --nocheck
+        rm -rf src pkg "$tarball"
+    )
+    built+=("$dir/$(basename "$(ls "$dir/$p-$ver-$rel"-*.pkg.tar.zst)")")
+done
+rm -f "$tmp_tar"
+
+if [ -n "$repo_dir" ]; then
+    publish "${built[@]}"
+    echo "==> done. Clients: pacman -Syu lp-deck lp-studio"
+else
+    echo "==> done:"
+    printf '    %s\n' "${built[@]}"
+    echo "    install with: pacman -U <files>   (or publish with --repo, see the header)"
+fi

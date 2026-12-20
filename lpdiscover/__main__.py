@@ -2,7 +2,8 @@
 
 serve   the API (a quick scan runs at start, then MusicBrainz fills in the
         background); --web also serves the UI from this process
-scan    index the library now and print what changed (--full rereads every file)
+scan    index the library now and print what changed (--full rereads every file;
+        --force drops missing albums even when most of the library is missing)
 fetch   fetch missing MusicBrainz releases, then artist and album details
         (MusicBrainz and Wikipedia), in the foreground, with progress
 
@@ -25,6 +26,7 @@ from lpdiscover import info
 from lpdiscover import mb
 from lpdiscover import outside
 from lpdiscover import thumbs
+from lpdiscover import tidy
 from lpdiscover import vibe
 from lpdiscover.db import Database
 from lpdiscover.scan import scan
@@ -39,11 +41,22 @@ def _open(cfg):
     return Database(os.path.join(cfg["data_dir"], "discover.db"))
 
 
-def _scanner(db, cfg, full=False, progress=None):
+def _scanner(db, cfg, full=False, progress=None, force=False):
+    """A scan, then a sweep of what removed albums left behind (unless the
+    scan held removals back: then the share is suspect, not the albums)."""
     if not cfg["music_path"]:
         return None
     covers = os.path.join(cfg["data_dir"], "covers")
-    return lambda: scan(db, cfg["music_path"], covers_dir=covers, full=full, progress=progress)
+
+    def run():
+        result = scan(db, cfg["music_path"], covers_dir=covers, full=full,
+                      progress=progress, force=force)
+        if result["held"]:
+            print(f"scan: {result['held']}", file=sys.stderr, flush=True)
+        else:
+            result["tidied"] = tidy.orphans(db, cfg["data_dir"])
+        return result
+    return run
 
 
 def _client():
@@ -90,12 +103,15 @@ def cmd_scan(cfg, args):
     def progress(done, total):
         if total and (done % 50 == 0 or done == total):
             print(f"\r  {done}/{total} folders", end="", file=sys.stderr, flush=True)
-    run = _scanner(db, cfg, full=args.full, progress=progress)
+    run = _scanner(db, cfg, full=args.full, progress=progress, force=args.force)
     if run is None:
         sys.exit(f"no music_path in {cfg['config_path']}")
     result = run()
     print(file=sys.stderr)
     print(f"{result['albums']} albums, {result['read']} read, {result['removed']} removed")
+    t = result.get("tidied")
+    if t and any(t.values()):
+        print(f"tidied: {t['vibes']} vibes, {t['covers']} covers, {t['thumbs']} thumbnails")
 
 
 def cmd_fetch(cfg, args):
@@ -143,7 +159,8 @@ def cmd_serve(cfg, args):
                 version=get_version().get("release") or "dev"))
             vibes = vibe.VibeScout(db, v["models_dir"], bandcamp, daily=int(v["daily"]),
                                    youtube=bool(v["youtube"]), threads=int(v["threads"]),
-                                   images_dir=os.path.join(cfg["data_dir"], "images"))
+                                   images_dir=os.path.join(cfg["data_dir"], "images"),
+                                   not_into=v.get("not_into") or ())
         else:
             print("vibe: essentia or onnxruntime missing (pip install -r "
                   "requirements-vibe.txt); no matching by sound", file=sys.stderr)
@@ -212,6 +229,8 @@ def main(argv=None):
     s.add_argument("--port", type=int)
     sc = sub.add_parser("scan")
     sc.add_argument("--full", action="store_true", help="reread every file")
+    sc.add_argument("--force", action="store_true",
+                    help="drop missing albums even when most or all of the library is missing")
     sub.add_parser("fetch")
     args = p.parse_args(argv)
     if args.cmd is None:               # no command: serve, API only

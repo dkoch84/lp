@@ -53,7 +53,7 @@ import pygame
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from lp.display import NEEDLE_COLOR, TONEARM_COLOR, tonearm_points
+from lp.display import NEEDLE_COLOR, TONEARM_COLOR, arm_surface, tonearm_points
 from lp.shot import add_look_arguments, album_info, headless_display, settings_from_args
 from lpcore.vinyl.catalog import INNER_GROOVE, OUTER_GROOVE
 from lpcore.vinyl.settings import VinylSettings
@@ -329,7 +329,8 @@ def render_layers(plan, display, tmp, fps, ffmpeg='ffmpeg'):
     # The spin: the kiosk renderer draws the record (body, grooves, shine)
     # at every angle of one revolution; the square under the record is
     # cropped out of each frame and piped into a lossless clip that loops.
-    # The square is plain panel colour, so the clip needs no alpha.
+    # The square holds its own piece of the background (and of the sleeve, in
+    # that layout), so the clip needs no alpha.
     display.draw_record = True
     display.draw_arm = False
     frames = 15 * fps                            # 360 deg / 24 deg per s
@@ -355,20 +356,34 @@ def render_layers(plan, display, tmp, fps, ffmpeg='ffmpeg'):
     radius = full_rect.width // 2
     rec_cx, rec_cy = full_rect.centerx, full_rect.centery
     steps = max(2, int((OUTER_GROOVE - INNER_GROOVE) * radius) + 1)
-    points = [tonearm_points(rec_cx, rec_cy, radius, k / (steps - 1)) for k in range(steps)]
-    xs = [p[0] for pv, nd in points for p in (pv, nd)]
-    ys = [p[1] for pv, nd in points for p in (pv, nd)]
-    margin = 6
-    ax, ay = min(xs) - margin, min(ys) - margin
-    aw, ah = max(xs) - ax + margin, max(ys) - ay + margin + 1
-    for k, (pivot, needle) in enumerate(points):
-        layer = pygame.Surface((aw, ah), pygame.SRCALPHA)
-        px, py = pivot[0] - ax, pivot[1] - ay
-        nx, ny = needle[0] - ax, needle[1] - ay
-        pygame.draw.line(layer, TONEARM_COLOR, (px, py), (nx, ny))
-        pygame.draw.line(layer, TONEARM_COLOR, (px, py + 1), (nx, ny + 1))
-        pygame.draw.circle(layer, NEEDLE_COLOR, (nx, ny), 3)
-        _save(layer, os.path.join(tmp, f'arm{k:04d}.png'))
+    if display.settings.arm != 'line':
+        # Everything an arm can cover, which is a little more than the record.
+        box = pygame.Rect(rec_cx - radius, rec_cy - int(radius * 1.2),
+                          int(radius * 2.4), int(radius * 2.25))
+        box = box.clip(pygame.Rect(0, 0, display.width, display.height))
+        ax, ay = box.topleft
+        for k in range(steps):
+            layer = display.arm_layer(plan.status(plan.duration * k / (steps - 1)), box)
+            _save(layer, os.path.join(tmp, f'arm{k:04d}.png'))
+    else:
+        points = [tonearm_points(rec_cx, rec_cy, radius, k / (steps - 1)) for k in range(steps)]
+        xs = [p[0] for pv, nd in points for p in (pv, nd)]
+        ys = [p[1] for pv, nd in points for p in (pv, nd)]
+        margin = 9                                   # arm_surface pads by 8
+        ax, ay = min(xs) - margin, min(ys) - margin
+        aw, ah = max(xs) - ax + margin, max(ys) - ay + margin + 1
+        for k, (pivot, needle) in enumerate(points):
+            layer = pygame.Surface((aw, ah), pygame.SRCALPHA)
+            px, py = pivot[0] - ax, pivot[1] - ay
+            nx, ny = needle[0] - ax, needle[1] - ay
+            if display.has_scene:
+                surf, at = arm_surface((px, py), (nx, ny))
+                layer.blit(surf, at)
+            else:
+                pygame.draw.line(layer, TONEARM_COLOR, (px, py), (nx, ny))
+                pygame.draw.line(layer, TONEARM_COLOR, (px, py + 1), (nx, ny + 1))
+                pygame.draw.circle(layer, NEEDLE_COLOR, (nx, ny), 3)
+            _save(layer, os.path.join(tmp, f'arm{k:04d}.png'))
     arm = (os.path.join(tmp, 'arm%04d.png'), (steps - 1) / max(plan.duration, 0.001), ax, ay)
     return backgrounds, spin, arm
 

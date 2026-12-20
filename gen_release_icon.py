@@ -1,13 +1,13 @@
 #!/usr/bin/env python
-"""Render the release icon: Crucible & Ruin on the teal-marble vinyl, fully shaded.
+"""Render the release icon: The Complexity of Light with the light in its groove.
 
 Reuses the real render path (build_record + grooves + shine) so the icon matches
-what the app actually draws: the teal-marble disc, the album-art label, the
-music-zone grooves laid out from Crucible & Ruin's real track lengths, and the
-fixed specular shine. Headless: builds plain pygame Surfaces and composites
+what the app actually draws: the disc, the album-art label, the music-zone
+grooves laid out from the album's real track lengths, the fixed specular shine
+and the groove light. Headless: builds plain pygame Surfaces and composites
 them, no SDL window/renderer needed.
 
-    python gen_release_icon.py            # writes static/release-crucible-and-ruin.png
+    python gen_release_icon.py            # writes static/release-the-complexity-of-light.png
 
 Re-run to regenerate after a render tweak.
 """
@@ -21,6 +21,7 @@ import numpy as np
 import pygame
 from mutagen import File as MutagenFile
 
+from lp import arms, scene
 from lp.display import Display
 from lpcore.covers import find_cover
 from lpcore.tracks import album_track_paths
@@ -28,15 +29,15 @@ from lpcore.vinyl.catalog import RECORD_SUPERSAMPLE
 from lpcore.vinyl.settings import VinylSettings
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-ALBUM_DIR = '/mnt/share/media/Music/Howling Giant/2025 - Crucible & Ruin'
-OUT = os.path.join(HERE, 'static', 'release-crucible-and-ruin.png')
+ALBUM_DIR = '/mnt/share/media/Music/Children of Nova/2009 - The Complexity of Light'
+OUT = os.path.join(HERE, 'static', 'release-the-complexity-of-light.png')
 
 # Internal render radius (high-res); the disc surface is 2x this. Downscaled at
 # the end for a crisp icon.
 RENDER_R = 512
 ICON_R = 320  # final disc radius (icon is 2*ICON_R square)
 
-ARTIST, ALBUM = 'HOWLING GIANT', 'CRUCIBLE & RUIN'
+ARTIST, ALBUM = 'CHILDREN OF NOVA', 'THE COMPLEXITY OF LIGHT'
 
 
 class IconPlayer:
@@ -49,9 +50,10 @@ class IconPlayer:
         pass
 
 
-# The release look: teal-marble with the album art as the label.
-ICON_SETTINGS = VinylSettings(style='nebula-teal-marble', label='art',
-                              label_text='curved', label_font='georgia')
+# The release look: a Munafo deep zoom with the album art as the label.
+ICON_SETTINGS = VinylSettings(style='munafo-deep6_v1', label='art', label_text='none',
+                              effects=['glass', 'deep-edge', 'rim-light'])
+LIGHT_AT = .68        # how far into the album the light is: over the blue
 
 
 def real_boundaries():
@@ -101,6 +103,12 @@ def main():
     else:
         base.blit(grooves, (0, 0))
     base.blit(shine, (0, 0))
+
+    # Within the disc, so the icon's corners stay clear.
+    accent = arms.accent_color(scene.cover_palette(scene.load_cover(art)))
+    outline = pygame.surfarray.array_alpha(base)
+    arms.blit(arms.Arm('groove', RENDER_R, accent, LIGHT_AT), base, (RENDER_R, RENDER_R), LIGHT_AT)
+    pygame.surfarray.pixels_alpha(base)[:] = outline
 
     out = pygame.transform.smoothscale(base, (ICON_R * 2, ICON_R * 2))
     os.makedirs(os.path.dirname(OUT), exist_ok=True)

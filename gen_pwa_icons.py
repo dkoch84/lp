@@ -3,7 +3,7 @@
 
 PIL-only, no music-library dependency (unlike gen_release_icon.py, which reads
 /mnt/share/... and can't run in CI/sandbox). Reads the already-rendered disc at
-static/release-crucible-and-ruin.png and writes the stable icon filenames the
+static/release-the-complexity-of-light.png and writes the stable icon filenames the
 manifest points at, so the manifest never changes across releases.
 
     python gen_pwa_icons.py
@@ -16,7 +16,7 @@ import os
 from PIL import Image
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-SRC = os.path.join(HERE, 'static', 'release-crucible-and-ruin.png')
+SRC = os.path.join(HERE, 'static', 'release-the-complexity-of-light.png')
 ICONS = os.path.join(HERE, 'static', 'icons')
 
 # Matches the shell background (style.css `body{background:#111}`), so the

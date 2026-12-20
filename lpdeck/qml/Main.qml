@@ -26,10 +26,26 @@ ApplicationWindow {
     property string vLabel: "label-white"
     property var vEffects: []
     property string vGrooves: "auto"
+    property var vLabelText: ({})
     function loadVinyl() {
         var v = controller.currentVinyl()
         vStyle = v.style; vLabel = v.label; vEffects = v.effects || []
         vGrooves = v.grooves || "auto"
+        vLabelText = v.labelText || {}
+    }
+    // one label-text change: keep the local copy in step, then save it
+    function setLabelText(key, value) {
+        var t = Object.assign({}, vLabelText)
+        t[key] = value
+        vLabelText = t
+        var patch = {}
+        patch[key] = value
+        controller.setVinylLabelText(vScope, patch)
+    }
+    function indexOfValue(list, value) {
+        for (var i = 0; i < list.length; i++)
+            if (list[i].value === value) return i
+        return -1
     }
     // Swatches that show album art (the picture disc, the album-art label)
     // carry the playing album's id so they draw its real cover; the rest
@@ -909,6 +925,49 @@ ApplicationWindow {
         }
         HoverHandler { id: tgH }
         TapHandler { onTapped: tg.toggled(!tg.checked) }
+    }
+
+    // a label-text colour: "Auto" (follow the label accent) or a picked colour
+    component ColorPick: Row {
+        property string label
+        property string value: "auto"
+        signal picked(string value)
+        spacing: 8
+        Pill { label: "Auto"; selected: parent.value === "auto"
+               onClicked: parent.picked("auto") }
+        Rectangle {
+            id: chip
+            width: 30; height: 30; radius: 15
+            color: parent.value === "auto" ? "transparent" : parent.value
+            border.width: (parent.value !== "auto" || activeFocus) ? 2 : 1
+            border.color: parent.value !== "auto" ? theme.accent : theme.line
+            Label { anchors.centerIn: parent; text: "+"; color: theme.textDim
+                    visible: chip.parent.value === "auto" }
+            activeFocusOnTab: true
+            Accessible.role: Accessible.Button
+            Accessible.name: chip.parent.label + " colour"
+            Accessible.onPressAction: chip.open()
+            Keys.onReturnPressed: chip.open()
+            Keys.onEnterPressed: chip.open()
+            function open() {
+                var row = chip.parent
+                labelColorDialog.selectedColor = row.value === "auto" ? "#ffffff" : row.value
+                labelColorDialog.pickHandler = function(c) { row.picked(c) }
+                labelColorDialog.open()
+            }
+            HoverHandler { }
+            TapHandler { onTapped: chip.open() }
+        }
+    }
+
+    // shared by every ColorPick; `pickHandler` is set by whichever chip opened it
+    ColorDialog {
+        id: labelColorDialog
+        property var pickHandler: null
+        title: "Label text colour"
+        onAccepted: {
+            if (pickHandler) pickHandler(selectedColor.toString().substring(0, 7))
+        }
     }
 
     // a dark-themed drop-down
@@ -2896,6 +2955,91 @@ ApplicationWindow {
                             }
                         }
                     }
+                    Rectangle { Layout.fillWidth: true; implicitHeight: 1
+                                color: theme.line; Layout.topMargin: 8 }
+                    Label {
+                        text: "LABEL TEXT"; color: theme.textDim; font.pixelSize: 12
+                        font.weight: Font.DemiBold; font.letterSpacing: 1
+                        Layout.topMargin: 6
+                    }
+                    GridLayout {
+                        columns: 2; columnSpacing: 12; rowSpacing: 12
+                        property var opts: controller.labelTextOptions
+                        property bool textOn: (win.vLabelText.mode || "curved") !== "none"
+
+                        Label { text: "Layout"; color: theme.textDim; font.pixelSize: 13 }
+                        Segmented {
+                            options: parent.opts.modes
+                            current: win.vLabelText.mode || "curved"
+                            onPicked: (value) => win.setLabelText("mode", value)
+                        }
+
+                        Label { text: "Font"; color: theme.textDim; font.pixelSize: 13 }
+                        ThemeCombo {
+                            Layout.preferredWidth: 200
+                            enabled: parent.textOn
+                            model: parent.opts.fonts; textRole: "label"
+                            currentIndex: win.indexOfValue(parent.opts.fonts,
+                                                           win.vLabelText.font || "georgia")
+                            Accessible.name: "Label font"
+                            onActivated: (i) => win.setLabelText("font", parent.opts.fonts[i].value)
+                        }
+
+                        Label { text: "Artist colour"; color: theme.textDim; font.pixelSize: 13 }
+                        ColorPick {
+                            label: "Artist"; enabled: parent.textOn
+                            value: win.vLabelText.artist_color || "auto"
+                            onPicked: (value) => win.setLabelText("artist_color", value)
+                        }
+
+                        Label { text: "Album colour"; color: theme.textDim; font.pixelSize: 13 }
+                        ColorPick {
+                            label: "Album"; enabled: parent.textOn
+                            value: win.vLabelText.album_color || "auto"
+                            onPicked: (value) => win.setLabelText("album_color", value)
+                        }
+
+                        Label { text: "Left decor"; color: theme.textDim; font.pixelSize: 13 }
+                        RowLayout {
+                            spacing: 12
+                            ThemeCombo {
+                                Layout.preferredWidth: 200
+                                model: parent.parent.opts.decors; textRole: "label"
+                                currentIndex: win.indexOfValue(parent.parent.opts.decors,
+                                                               win.vLabelText.decor1 || "none")
+                                Accessible.name: "Left decoration"
+                                onActivated: (i) => win.setLabelText("decor1",
+                                                        parent.parent.opts.decors[i].value)
+                            }
+                            ColorPick {
+                                label: "Left decoration"
+                                visible: (win.vLabelText.decor1 || "none") !== "none"
+                                value: win.vLabelText.decor1_color || "auto"
+                                onPicked: (value) => win.setLabelText("decor1_color", value)
+                            }
+                        }
+
+                        Label { text: "Right decor"; color: theme.textDim; font.pixelSize: 13 }
+                        RowLayout {
+                            spacing: 12
+                            ThemeCombo {
+                                Layout.preferredWidth: 200
+                                model: parent.parent.opts.decors; textRole: "label"
+                                currentIndex: win.indexOfValue(parent.parent.opts.decors,
+                                                               win.vLabelText.decor2 || "none")
+                                Accessible.name: "Right decoration"
+                                onActivated: (i) => win.setLabelText("decor2",
+                                                        parent.parent.opts.decors[i].value)
+                            }
+                            ColorPick {
+                                label: "Right decoration"
+                                visible: (win.vLabelText.decor2 || "none") !== "none"
+                                value: win.vLabelText.decor2_color || "auto"
+                                onPicked: (value) => win.setLabelText("decor2_color", value)
+                            }
+                        }
+                    }
+
                     Rectangle { Layout.fillWidth: true; implicitHeight: 1
                                 color: theme.line; Layout.topMargin: 8 }
                     Label {

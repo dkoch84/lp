@@ -86,3 +86,54 @@ def weight(played):
         return NEVER
     recent, total = played
     return PLAYED + math.log1p(recent) + ALL_TIME * math.log1p(total)
+
+
+SESSION_GAP = 3600     # seconds between two plays of one album that still make one sitting
+ALBUM_PLAYS = 3        # tracks of an album heard in one sitting to count as playing it
+
+
+def recent_albums(db, limit=24, gap=SESSION_GAP, need=ALBUM_PLAYS):
+    """[(album id, when)] of the library albums played lately, newest
+    first. A listen finds its track by recording id, else by title and
+    artist; a recording on several albums goes to the one played around the
+    same time (else the one played most). An album counts as played in a
+    sitting where `need` of its tracks were heard, gaps under `gap` apart
+    (all of them, for shorter albums); when is that sitting's last play."""
+    from lpdiscover.outside import norm
+    by_rec, by_name, size = {}, {}, {}
+    for album_id, rec, title, artist, album_artist, count in db.con.execute(
+            "SELECT t.album_id, t.recording_mbid, t.title, t.artist, a.artist, a.track_count "
+            "FROM tracks t JOIN albums a ON a.id = t.album_id"):
+        size[album_id] = count
+        if rec:
+            by_rec.setdefault(rec, set()).add(album_id)
+        for who in {norm(artist), norm(album_artist)} - {""}:
+            by_name.setdefault((norm(title), who), set()).add(album_id)
+    plays = []                             # (when, what was played, candidate albums)
+    for at, rec, artist in db.con.execute(
+            "SELECT listened_at, recording, artist FROM listens ORDER BY listened_at"):
+        found = by_rec.get(rec) or by_name.get((norm(rec), norm(artist)))
+        if found:
+            plays.append((at, rec, found))
+    sure = {}                              # album id -> times it alone could be
+    for at, _rec, found in plays:
+        if len(found) == 1:
+            sure.setdefault(next(iter(found)), []).append(at)
+    heard = {}                             # album id -> [(when, recording)]
+    for at, rec, found in plays:
+        if len(found) > 1:
+            found = [max(sorted(found), key=lambda a: (
+                any(abs(t - at) < gap for t in sure.get(a, ())), len(sure.get(a, ()))))]
+        heard.setdefault(next(iter(found)), []).append((at, rec))
+    last = {}
+    for album_id, times in heard.items():
+        want = min(need, size.get(album_id) or need)
+        sitting, prev = set(), None
+        for at, rec in times:              # oldest first
+            if prev is not None and at - prev > gap:
+                sitting = set()
+            sitting.add(rec)
+            prev = at
+            if len(sitting) >= want:
+                last[album_id] = at
+    return sorted(last.items(), key=lambda x: -x[1])[:limit]

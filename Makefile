@@ -2,7 +2,7 @@ PY := .venv/bin/python
 RUFF := .venv/bin/ruff
 SRC := lpcore lp lpdeck lpstudio lpdiscover main.py dev_spin.py gen_release_icon.py gen_pwa_icons.py tests
 
-.PHONY: help check lint test test-kiosk test-deck test-studio fix run deck shot shot-kiosk gammaray studio studio-shot prerender video release-assets icons test-discover discover discover-scan discover-fetch discover-install discover-build discover-deploy discover-ship discover-template discover-status discover-logs discover-undeploy
+.PHONY: help check lint test test-kiosk test-deck test-studio fix run deck shot shot-kiosk gammaray studio studio-shot prerender video release-assets icons package test-discover discover discover-scan discover-fetch discover-install discover-build discover-deploy discover-ship discover-template discover-status discover-logs discover-undeploy
 
 check: lint test          ## lint + tests (run before pushing)
 
@@ -96,6 +96,9 @@ video:                    ## render an album as the kiosk plays it: ALBUM="/musi
 
 release-assets:           ## build what the Release workflow ships, into dist/ (TAG=name)
 	$(PY) -m lp.release --tag $(TAG) --out dist
+
+package:                  ## Arch packages lp-core, lp-deck, lp-studio (ARGS=--bump-rel / --repo DIR)
+	pkg/arch/release $(ARGS)
 
 icons:                    ## regenerate the PWA icons from the release disc art → static/icons/
 	$(PY) gen_pwa_icons.py

@@ -6,6 +6,42 @@ Stop changing tracks, stop switching playlists, stop making playlists. Good band
 
 Install, setup and everything else: [docs](docs/README.md).
 
+## The Complexity of Light
+
+![Children of Nova, The Complexity of Light, with the groove light](screenshots/complexity-of-light.gif)
+
+The whole screen is yours now, not just the vinyl. Pick it from your phone, for every album or just the one playing.
+
+- **Layouts**: side by side, the cover fading into the panel, or the record sliding out of its sleeve.
+- **Backgrounds**: tint, afterglow, glass, paper and block take their colours from the album cover. Plain is still there.
+- **Tonearms**: ten of them, from brushed aluminium to a laser. The one above is the groove light: no arm, just a light in the groove.
+- **Fonts**: eight, from Figtree to League Gothic.
+- **Presets**: eight ready-made looks, if you'd rather not mix your own.
+
+<img src="screenshots/web-screen-look.png" width="320" alt="Layout, background, tonearm and font on the phone">
+
+![All ten tonearms](screenshots/kiosk-tonearms.jpg)
+
+![Howling Giant, Crucible & Ruin](screenshots/kiosk-howling-giant-walnut.jpg)
+
+Howling Giant, *Crucible & Ruin*: sleeve, afterglow, walnut and brass arm.
+
+![Pallbearer, Mind Burns Alive](screenshots/kiosk-pallbearer.jpg)
+
+Pallbearer, *Mind Burns Alive*: fade, tint, laser.
+
+![Mew, No More Stories](screenshots/kiosk-mew.jpg)
+
+Mew, *No More Stories...*: side by side, block, an arm in the cover's purple.
+
+![Balance and Composure, with you in spirit](screenshots/kiosk-balance-and-composure.jpg)
+
+Balance and Composure, *with you in spirit*: sleeve, afterglow, carbon arm.
+
+![Children of Nova, The Complexity of Light, on paper](screenshots/kiosk-children-of-nova-paper.jpg)
+
+Children of Nova again: paper, with an aluminium arm on a Munafo deep zoom.
+
 ## Crucible & Ruin
 
 ![Howling Giant, Crucible & Ruin, on teal-marble vinyl](screenshots/crucible.gif)

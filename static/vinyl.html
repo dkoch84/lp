@@ -333,6 +333,47 @@
       background: none; border: none; color: #e8a0a0; font-size: 0.8rem; cursor: pointer;
       padding: 0 0 0 8px; text-decoration: underline;
     }
+    /* Screen: layout, background and font around the record */
+    #screen-root h3 { font-size: 0.8rem; font-weight: 500; color: #888; margin: 16px 0 8px; }
+    .sc-row { display: flex; gap: 10px; overflow-x: auto; margin: 0 -3px; padding: 3px 3px 6px; scrollbar-width: thin; }
+    .sc-card {
+      flex: 0 0 auto; background: none; border: none; padding: 0; color: #aaa;
+      font: inherit; font-size: 0.78rem; cursor: pointer; text-align: center;
+      -webkit-tap-highlight-color: transparent;
+    }
+    .sc-card.active { color: #bcd6ff; }
+    .sc-mini {
+      position: relative; width: 152px; height: 86px; margin-bottom: 6px;
+      border-radius: 6px; overflow: hidden; outline: 1px solid #333; outline-offset: 0;
+    }
+    .sc-card.active .sc-mini { outline: 2px solid #4a7; }
+    .sc-card.small .sc-mini { width: 112px; height: 63px; }
+    .sc-mini > * { position: absolute; }
+    .sc-card.arm .sc-mini { width: 100px; height: 100px; }
+    .sc-arm { inset: 0; width: 100%; height: 100%; }
+    .sc-cover { background: #555 center / cover; z-index: 1; }
+    .sc-side .sc-cover, .sc-fade .sc-cover { left: 0; top: 0; bottom: 0; width: 56%; }
+    .sc-fade .sc-cover {
+      -webkit-mask-image: linear-gradient(90deg, #000 60%, transparent);
+      mask-image: linear-gradient(90deg, #000 60%, transparent);
+    }
+    .sc-sleeve .sc-cover { left: 10%; top: 6%; height: 76%; aspect-ratio: 1; }
+    .sc-through { inset: -12px; background: center / cover; filter: blur(6px) brightness(0.45); }
+    .sc-disc {
+      border-radius: 50%; aspect-ratio: 1;
+      background: radial-gradient(circle, #ddd 0 16%, #161616 17% 100%);
+      box-shadow: 0 1px 5px rgba(0,0,0,0.5);
+    }
+    .sc-side .sc-disc, .sc-fade .sc-disc { right: 4%; bottom: 5%; height: 62%; }
+    .sc-sleeve .sc-disc { left: 42%; top: 8%; height: 72%; }
+    .sc-word { line-height: 1; white-space: nowrap; font-size: 13px; }
+    .sc-side .sc-word, .sc-fade .sc-word { left: 60%; top: 9%; }
+    .sc-sleeve .sc-word { left: 10%; bottom: 3%; font-size: 10px; }
+    .sc-font {
+      flex: 0 0 auto; background: #1c1c1c; border: 1px solid #333; border-radius: 8px;
+      color: #ddd; padding: 10px 16px; font-size: 1.15rem; cursor: pointer; white-space: nowrap;
+    }
+    .sc-font.active { background: #2c3b56; border-color: #4a7; color: #bcd6ff; }
     .slider-row { display: flex; align-items: center; gap: 12px; }
     .slider-row input[type="range"] { flex: 1; accent-color: #888; }
     .slider-value { color: #aaa; font-size: 0.85rem; min-width: 36px; text-align: right; }
@@ -381,6 +422,7 @@
     </div>
     <div id="scope-note"></div>
   </div>
+  <div id="screen-root" class="section"></div>
   <div id="fav-bar">
     <div class="fav-toggle">
       <button id="fav-all" class="active">All styles</button>
@@ -818,6 +860,109 @@
       }
     }
 
+    // --- Screen: layout, background and font around the record ---
+
+    const screenRoot = document.getElementById('screen-root');
+    let screen = null;
+
+    // Each shipped font is fetched only when a button shows it.
+    function loadScreenFonts(fonts) {
+      for (const f of fonts) {
+        if (!f.file) continue;
+        const face = new FontFace('lp-' + f.id, `url(/fonts/${encodeURIComponent(f.file)}.ttf)`);
+        document.fonts.add(face);
+        face.load().catch(() => {});
+      }
+    }
+    const fontCss = (f) => f.file ? `"lp-${f.id}", sans-serif` : 'sans-serif';
+
+    // A little kiosk screen for one combination, in the playing album's colours.
+    function miniScreen(layout, backgroundId, fontId) {
+      const bg = screen.backgrounds.find(b => b.id === backgroundId);
+      const font = screen.fonts.find(f => f.id === fontId);
+      const mini = document.createElement('div');
+      mini.className = 'sc-mini sc-' + layout;
+      mini.style.background = `linear-gradient(170deg, ${bg.swatch.stops.join(', ')})`;
+      const add = (cls) => {
+        const el = document.createElement('div');
+        el.className = cls;
+        mini.appendChild(el);
+        return el;
+      };
+      const art = screen.cover ? `url("${screen.cover}")` : '';
+      if (backgroundId === 'glass' && art) add('sc-through').style.backgroundImage = art;
+      add('sc-disc');
+      const cover = add('sc-cover');
+      if (art) cover.style.backgroundImage = art;
+      const word = add('sc-word');
+      word.textContent = font.upper ? 'ARTIST' : 'Artist';
+      word.style.color = bg.swatch.ink;
+      word.style.fontFamily = fontCss(font);
+      return mini;
+    }
+
+    async function setScreen(patch) {
+      await post('/api/settings/screen', patch);
+      screen = await api('/api/settings/screen');
+      renderScreen();
+    }
+
+    function renderScreen() {
+      // Keep each strip where it was scrolled to; a tap rebuilds them all.
+      const scrolled = [...screenRoot.querySelectorAll('.sc-row')].map(r => r.scrollLeft);
+      screenRoot.innerHTML = '';
+      const h2 = document.createElement('h2'); h2.textContent = 'Screen';
+      screenRoot.appendChild(h2);
+      const row = (title, key, buttons) => {
+        const h3 = document.createElement('h3'); h3.textContent = title;
+        const strip = document.createElement('div');
+        strip.className = 'sc-row'; strip.dataset.row = key;
+        strip.append(...buttons);
+        screenRoot.append(h3, strip);
+      };
+      const card = (id, label, active, mini, patch, small) => {
+        const b = document.createElement('button');
+        b.className = 'sc-card' + (active ? ' active' : '') + (small ? ' small' : '');
+        b.dataset.id = id;
+        b.setAttribute('aria-pressed', String(active));
+        b.append(mini, label);
+        b.addEventListener('click', () => setScreen(patch));
+        return b;
+      };
+      const { layout, background, font } = screen;
+      row('Presets', 'presets', screen.presets.map(p => card(
+        p.id, p.label, p.layout === layout && p.background === background && p.font === font,
+        miniScreen(p.layout, p.background, p.font),
+        { layout: p.layout, background: p.background, font: p.font })));
+      row('Layout', 'layout', screen.layouts.map(o => card(
+        o.id, o.label, o.id === layout, miniScreen(o.id, background, font), { layout: o.id }, true)));
+      row('Background', 'background', screen.backgrounds.map(o => card(
+        o.id, o.label, o.id === background, miniScreen(layout, o.id, font), { background: o.id }, true)));
+      row('Tonearm', 'arm', screen.arms.map(o => {
+        const mini = document.createElement('div');
+        mini.className = 'sc-mini';
+        const bg = screen.backgrounds.find(b => b.id === background);
+        mini.style.background = `linear-gradient(170deg, ${bg.swatch.stops.join(', ')})`;
+        const img = document.createElement('img');
+        img.className = 'sc-arm'; img.alt = ''; img.src = o.image;
+        mini.appendChild(img);
+        const b = card(o.id, o.label, o.id === screen.arm, mini, { arm: o.id }, false);
+        b.classList.add('arm');
+        return b;
+      }));
+      row('Font', 'font', screen.fonts.map(f => {
+        const b = document.createElement('button');
+        b.className = 'sc-font' + (f.id === font ? ' active' : '');
+        b.dataset.id = f.id;
+        b.setAttribute('aria-pressed', String(f.id === font));
+        b.textContent = f.upper ? f.label.toUpperCase() : f.label;
+        b.style.fontFamily = fontCss(f);
+        b.addEventListener('click', () => setScreen({ font: f.id }));
+        return b;
+      }));
+      screenRoot.querySelectorAll('.sc-row').forEach((r, i) => { r.scrollLeft = scrolled[i] || 0; });
+    }
+
     // --- Brightness + Last.fm (rendered once into controlsRoot) ---
 
     function renderBrightness(value) {
@@ -913,11 +1058,11 @@
     function renderColors(state) {
       const section = document.createElement('div');
       section.className = 'slider-section';
-      const h2 = document.createElement('h2'); h2.textContent = 'Background';
+      const h2 = document.createElement('h2'); h2.textContent = 'Plain colours';
       section.appendChild(h2);
       const hint = document.createElement('div');
       hint.style.cssText = 'color:#777;font-size:0.8rem;margin-bottom:6px';
-      hint.textContent = 'Auto is near black. Pick pure black when a cover has a dark edge.';
+      hint.textContent = 'For the Plain background, and the idle screen. Auto is near black; pick pure black when a cover has a dark edge.';
       section.appendChild(hint);
       const setColors = (patch) => post('/api/settings/colors', patch);
       section.appendChild(labelRow('Panel', ...colorControl(state.panel_color,
@@ -1036,10 +1181,35 @@
       return section;
     }
 
+    // Rescan the music folder, so albums added since lp started show up
+    // without a restart. The scan runs in the request; a big library takes
+    // a few seconds, so the button says so while it waits.
+    function renderLibrary() {
+      const section = document.createElement('div');
+      section.className = 'lastfm-section';
+      const h2 = document.createElement('h2'); h2.textContent = 'Library';
+      section.appendChild(h2);
+      const status = document.createElement('div'); status.className = 'lastfm-status';
+      status.textContent = 'Look for albums added to the music folder.';
+      const btn = document.createElement('button'); btn.className = 'lastfm-btn'; btn.textContent = 'Rescan';
+      btn.addEventListener('click', async () => {
+        btn.disabled = true; btn.textContent = 'Scanning...';
+        try {
+          const r = await api('/api/library/rescan', { method: 'POST' });
+          status.textContent = `${r.artists} artists, ${r.albums} albums.`;
+        } catch {
+          status.textContent = 'Rescan failed.';
+        }
+        btn.disabled = false; btn.textContent = 'Rescan';
+      });
+      section.appendChild(status); section.appendChild(btn);
+      return section;
+    }
+
     // --- Init ---
 
     async function init() {
-      const [styleRes, optRes, labelRes, brightRes, lastfmRes, labelTextRes, effectsRes, colorsRes, favRes] = await Promise.all([
+      const [styleRes, optRes, labelRes, brightRes, lastfmRes, labelTextRes, effectsRes, colorsRes, favRes, screenRes] = await Promise.all([
         api('/api/settings/vinyl'),
         api('/api/settings/vinyl/options'),
         api('/api/settings/label'),
@@ -1049,7 +1219,11 @@
         api('/api/settings/effects'),
         api('/api/settings/colors'),
         api('/api/settings/vinyl/favorites'),
+        api('/api/settings/screen'),
       ]);
+      screen = screenRes;
+      loadScreenFonts(screen.fonts);
+      renderScreen();
       vinylFavorites = new Set(favRes.favorites || []);
       favAllBtn.classList.toggle('active', !favMode);
       favOnlyBtn.classList.toggle('active', favMode);
@@ -1080,6 +1254,7 @@
       controlsRoot.appendChild(renderEffects(effectsRes));
       controlsRoot.appendChild(renderBrightness(brightRes.brightness));
       controlsRoot.appendChild(renderColors(colorsRes));
+      controlsRoot.appendChild(renderLibrary());
       controlsRoot.appendChild(renderLastfm(lastfmRes));
     }
 

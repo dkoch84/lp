@@ -292,14 +292,19 @@ ApplicationWindow {
                 onClicked: win.requestSave()
                 ToolTip.visible: hovered
                 ToolTip.delay: 600
-                ToolTip.text: "Save as a template in lpstudio/templates (Ctrl+S)"
+                ToolTip.text: "Save as a template (Ctrl+S)"
             }
             Button {
                 objectName: "shipButton"
                 text: studio.shipping ? "Rendering..." : "Ship"
                 highlighted: true
-                enabled: win.shippable && !studio.shipping
+                enabled: win.shippable && studio.canShip && !studio.shipping
                 onClicked: win.openShip()
+                // a disabled Button gets no hover, so the hint rides on a HoverHandler
+                HoverHandler { id: shipHover; enabled: !studio.canShip }
+                ToolTip.visible: shipHover.hovered
+                ToolTip.delay: 300
+                ToolTip.text: "Ship writes into an lp checkout. Start lp-studio with LP_REPO=/path/to/lp to enable it."
             }
         }
     }

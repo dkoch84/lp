@@ -11,7 +11,13 @@ renderer in the next step, after which validation consolidates here.
 """
 from dataclasses import dataclass, asdict, field, fields
 
-from .catalog import LABEL_TEXT_MODES, LABEL_TEXT_FONTS, DECOR_VALUES, GROOVE_TREATMENTS, VINYL_EFFECTS
+from .catalog import (
+    DECOR_VALUES, GROOVE_TREATMENTS, LABEL_TEXT_FONTS, LABEL_TEXT_MODES, SCREEN_ARMS, SCREEN_BACKGROUNDS,
+    SCREEN_FONTS, SCREEN_LAYOUTS, VINYL_EFFECTS)
+
+# The kiosk's screen around the record: field name -> the ids it accepts.
+_SCREEN = {'layout': SCREEN_LAYOUTS, 'background': SCREEN_BACKGROUNDS, 'font': SCREEN_FONTS,
+           'arm': SCREEN_ARMS}
 
 
 def valid_color(c):
@@ -40,6 +46,12 @@ class VinylSettings:
     # not read as a grey slab next to it.
     frame_color: str = 'auto'
     panel_color: str = 'auto'
+    # The screen around the record, see lp/scene.py. panel_color above is the
+    # colour of the 'plain' background; the others take theirs from the cover.
+    layout: str = 'side'
+    background: str = 'plain'
+    font: str = 'classic'
+    arm: str = 'line'                 # the tonearm, lp/arms.py
 
     def to_dict(self):
         return asdict(self)
@@ -92,4 +104,7 @@ class VinylSettings:
         elif key == 'grooves':
             if value not in GROOVE_TREATMENTS:
                 raise ValueError(f"grooves must be one of {list(GROOVE_TREATMENTS)}, got {value!r}")
+        elif key in _SCREEN:
+            if value not in _SCREEN[key]:
+                raise ValueError(f"{key} must be one of {list(_SCREEN[key])}, got {value!r}")
         # style / label: caller validates against the full catalog (for now).

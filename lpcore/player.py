@@ -36,6 +36,12 @@ class PlayerBackend:
         self._list_player = self._instance.media_list_player_new()
         self.player = self._instance.media_player_new()
         self._list_player.set_media_player(self.player)
+        # Lists the audio outputs and never plays. libVLC closes a player's
+        # audio output on stop(), and its device list is empty from then until
+        # it plays again, which hid the web UI's speaker button whenever the
+        # kiosk sat stopped. An idle player keeps its output open, so its list
+        # stays whole.
+        self._device_probe = self._instance.media_player_new()
         self._media_list = None
         # MRL of each track in album order; used to resolve the authoritative
         # current index from the player on each NextItemSet event.
@@ -456,7 +462,7 @@ class PlayerBackend:
         """[(device id, description)] offered by the audio output in use."""
         devices = []
         try:
-            head = self.player.audio_output_device_enum()
+            head = self._device_probe.audio_output_device_enum()
             node = head
             while node:
                 d = node.contents
@@ -1247,6 +1253,7 @@ class PlayerBackend:
         self.stop()
         self._list_player.release()
         self.player.release()
+        self._device_probe.release()
         if self._player_b is not None:
             try:
                 self._player_b.release()

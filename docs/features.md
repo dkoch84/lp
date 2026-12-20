@@ -6,6 +6,7 @@
 - A spinning record with a needle that follows the grooves; each track is its own band of grooves.
 - Now playing: artist, album, year, track number and title.
 - Lots of vinyl styles: see [vinyl styles](vinyl-styles.md).
+- The screen around the record: three layouts, six backgrounds (five coloured from the album's cover), eight fonts and ten tonearms, mixed freely.
 - The look is saved, so a restart keeps it, and an album can keep a look of its own.
 - Updates itself from GitHub releases: see [install](install.md).
 - Renders an album as a video: see [album video](album-video.md).
@@ -16,7 +17,7 @@
 - Search and sort artists, and star your favorites.
 - A record that is on is not cut off by a stray tap: lp asks first, and **Play next** queues the album for when this one ends.
 - Recently played counts an album once a song of it has finished, so mis-taps never land there. Remove anything with its corner x.
-- The vinyl page: style, label, label text, effects, grooves, brightness and colours, for every album or just the one playing. Star styles to show only those.
+- The vinyl page: the screen's layout, background, tonearm and font, with presets; then style, label, label text, effects, grooves, brightness and colours, for every album or just the one playing. Star styles to show only those.
 - The release name at the top shows what you have and installs new releases.
 - Take a screenshot of the kiosk screen.
 - **Install as an app**: the web UI is a PWA; add it to your home screen for a standalone window with no browser chrome. See [Installing the web UI as an app](../deploy/DEPLOYMENT.md#6-installing-the-web-ui-as-an-app-pwa) for the HTTPS requirement and install steps.

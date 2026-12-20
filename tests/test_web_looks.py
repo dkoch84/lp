@@ -113,3 +113,27 @@ def test_the_background_section_posts_colors(rig):
     page.locator("#controls-root button", has_text="Both pure black").tap()
     assert _wait(lambda: settings.panel_color == "#000000" and settings.frame_color == "#000000")
     assert looks.global_look["panel_color"] == "#000000"
+
+
+def test_the_screen_section_sets_presets_and_single_choices(rig):
+    page, settings, player, looks, url = rig
+    player.stop()
+    _open(page, url)
+    page.locator("[data-row=presets] [data-id=sleeve]").tap()
+    assert _wait(lambda: (settings.layout, settings.background, settings.font)
+                 == ("sleeve", "afterglow", "outfit"))
+    page.locator("[data-row=background] [data-id=paper]").tap()
+    assert _wait(lambda: settings.background == "paper")
+    page.locator("[data-row=font] [data-id=league]").tap()
+    assert _wait(lambda: settings.font == "league")
+    assert settings.layout == "sleeve", "one choice leaves the others alone"
+    active = page.locator("[data-row=layout] .active")
+    assert active.get_attribute("data-id") == "sleeve"
+    page.wait_for_function("document.querySelectorAll('[data-row=presets] .active').length === 0")
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), "no sideways scroll"
+    page.locator("[data-row=arm] [data-id=laser]").tap()
+    assert _wait(lambda: settings.arm == "laser")
+    page.wait_for_selector("[data-row=arm] .active[data-id=laser]")
+    page.locator("[data-row=presets] [data-id=original]").tap()
+    assert _wait(lambda: not looks.global_look.get("layout") == "sleeve")
+    assert settings.arm == "laser", "a preset leaves the arm alone"

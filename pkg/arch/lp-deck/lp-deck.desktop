@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=lp-deck
+GenericName=Music Player
+Comment=Play albums on a spinning vinyl record
+Exec=lp-deck %F
+Icon=lp-deck
+Terminal=false
+Categories=AudioVideo;Audio;Player;
+MimeType=audio/flac;audio/mpeg;audio/ogg;audio/x-vorbis+ogg;audio/mp4;audio/x-wav;audio/x-mpegurl;audio/x-scpls;application/xspf+xml;
+Keywords=music;album;vinyl;record;
+StartupWMClass=lp-deck

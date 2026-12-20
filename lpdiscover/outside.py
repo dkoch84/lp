@@ -11,6 +11,11 @@ Two sources, both keyed by MusicBrainz artist id:
                 events): a small bill is a tour or a support slot and counts a
                 lot; a festival counts a little
 
+    fans        what Bandcamp's fans of a library album also bought (the vibe
+                worker keeps those lists in vibe_links), found on MusicBrainz
+                by their Bandcamp address: small bands the other sources
+                barely know
+
 A candidate scores for every library artist that points at it, weighted by
 how close the match is, by how much and how lately you play that artist
 (lpdiscover/listens.py; without listens, by how many of their albums the
@@ -28,12 +33,15 @@ Everything fetched lands in mb_cache under its own kind:
     lb-pop       an artist's ListenBrainz listen and listener counts
     lb-top-rg    an artist's albums by ListenBrainz listeners (needs a token)
     events       a library artist's MusicBrainz events, with who played
+    bc-artist    the MusicBrainz artist of a band on a Bandcamp page, keyed by
+                 "<host>|<name>" (a label's page carries many bands)
 """
 import json
 import math
 import re
 import threading
 import time
+import urllib.parse
 
 from lpdiscover import listens, mb
 from lpdiscover.db import RATING_KEY
@@ -48,7 +56,9 @@ SMALL_BILL = 6                   # acts on a bill that is still a tour, not a fe
 VARIOUS = "89ad4ac3-39f7-470e-963a-56509c546377"
 SIMILAR_PER_ARTIST = 30          # the rest of ListenBrainz's 100 is mostly noise
 REFRESH_AFTER = 30 * 86400      # fetch an answer again after this long
+LISTENS_EVERY = 15 * 60         # new listens are fetched this often (Recently played)
 MEMBER_WEIGHT = 0.8              # a member's other band, against a perfect similarity
+FANS_WEIGHT = 0.9                # bought by the fans of every one of an artist's albums
 FAME = 50000                     # listeners at which an artist's score is halved: the
                                  # point is what you have not heard yet
 
@@ -172,6 +182,31 @@ def library_artists(db):
     return out
 
 
+def bandcamp_key(url, name):
+    """The bc-artist cache key of a band on a Bandcamp page."""
+    return f"{urllib.parse.urlsplit(url).netloc.lower()}|{norm(name)}"
+
+
+def fans_bought(db):
+    """{library artist mbid: {bc-artist key: (url, name, share)}}: what the
+    Bandcamp fans of the artist's albums also bought, share being the part
+    of their albums (found on Bandcamp) whose fans bought it."""
+    paths = dict(db.con.execute("SELECT path, id FROM albums"))
+    artists = album_artists(db)
+    albums, bought = {}, {}
+    for src, dst, name in db.con.execute(
+            "SELECT src, dst, artist FROM vibe_links WHERE src LIKE 'lib:%'"):
+        album_id = paths.get(src[4:])
+        mbid = artists.get(album_id, (None,))[0]
+        if not mbid or mbid == VARIOUS or not norm(name):
+            continue
+        albums.setdefault(mbid, set()).add(album_id)
+        got = bought.setdefault(mbid, {}).setdefault(bandcamp_key(dst, name), [dst, name, set()])
+        got[2].add(album_id)
+    return {m: {k: (url, name, len(ids) / len(albums[m])) for k, (url, name, ids) in per.items()}
+            for m, per in bought.items()}
+
+
 def _members(rels):
     """(person mbid, name) for the members of a band."""
     return [(r["artist"]["id"], r["artist"]["name"]) for r in rels.get("relations", [])
@@ -257,6 +292,17 @@ def candidates(db):
             add(mbid, name, tour_weight(total) * counts(ref), because=ref, kind=kind)
             for show in shows:
                 add(mbid, name, 0, show=show)
+
+    found = load_kind(db, "bc-artist")
+    for ref, per in fans_bought(db).items():
+        if ref not in lib:
+            continue
+        held = counts(ref)
+        for key, (_, _, share) in per.items():
+            hit = found.get(key)
+            if hit and hit.get("id"):
+                add(hit["id"], hit.get("name") or "", FANS_WEIGHT * share * held,
+                    because=ref, kind="fans")
 
     pops = load_kind(db, "lb-pop", out)
     for c in out.values():
@@ -366,6 +412,29 @@ class Scout:
                    for r in (data or []) if isinstance(r, dict) and r.get("release_group_mbid")]
         store(self.db, "lb-top-rg", mbid, status, compact if status == 200 else None)
 
+    def _fans(self, item):
+        """The MusicBrainz artist of a band on a Bandcamp page: by the page's
+        address (an artist's own Bandcamp), else, for a label's page, by a
+        name only one artist has."""
+        key, url, name = item
+        host = urllib.parse.urlsplit(url).netloc.lower()
+        resource = urllib.parse.quote(f"https://{host}/", safe="")
+        status, data = self.client.fetch(f"{mb.API}/url?resource={resource}&inc=artist-rels&fmt=json")
+        found = None
+        if status == 200:
+            artists = [r["artist"] for r in (data or {}).get("relations", []) if r.get("artist")]
+            same = [a for a in artists if norm(a.get("name")) == norm(name)]
+            found = (same or (artists if len(artists) == 1 else [None]))[0]
+        if found is None and status in (200, 404):
+            query = urllib.parse.quote(f'artist:"{name}"')
+            status, data = self.client.fetch(f"{mb.API}/artist?query={query}&limit=5&fmt=json")
+            exact = [a for a in (data or {}).get("artists", []) if norm(a.get("name")) == norm(name)]
+            found = exact[0] if status == 200 and len(exact) == 1 else None
+        if found:
+            store(self.db, "bc-artist", key, 200, {"id": found["id"], "name": found.get("name", name)})
+        else:
+            store(self.db, "bc-artist", key, 404 if status in (200, 404) else status, None)
+
     def _describe(self, mbid):
         self.enricher.fetch_one("artist", mbid)
 
@@ -402,6 +471,11 @@ class Scout:
         people = {p for band in lib for p, _ in _members(rels.get(band, {}))}
         have = self._have("artist-rels")
         self._each("members", sorted(people - have), self._rels)
+        self._details()
+        have = self._have("bc-artist")
+        todo = {k: (k, url, name) for per in fans_bought(self.db).values()
+                for k, (url, name, _) in per.items() if k not in have}
+        self._each("fans", sorted(todo.values()), self._fans)
         self._details()
         self.stage = None
 
@@ -446,6 +520,18 @@ class Scout:
                 self._wake.clear()
         self._thread = threading.Thread(target=loop, name="scout", daemon=True)
         self._thread.start()
+        if self.lb_token:
+            threading.Thread(target=self._listen_loop, name="listens", daemon=True).start()
+
+    def _listen_loop(self):
+        """Keep the listens current between the scout's rounds, so the home
+        page's Recently played follows what you play. Usually one request; a
+        failure here is left to the scout's own sync to report."""
+        while not self._stop.wait(LISTENS_EVERY):
+            try:
+                listens.sync(self.db, self.lb)
+            except Exception:
+                pass
 
     def wake(self):
         self._wake.set()

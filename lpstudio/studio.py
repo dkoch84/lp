@@ -57,7 +57,30 @@ _STUDIO_ALBUM_DUR = float(sum(_STUDIO_TRACK_LENS))
 _STUDIO_BOUNDARIES = [sum(_STUDIO_TRACK_LENS[:i])
                       for i in range(len(_STUDIO_TRACK_LENS))]
 
-TEMPLATE_DIR = os.path.join(os.path.dirname(__file__), "templates")
+def _is_checkout(path):
+    return bool(path) and os.path.exists(os.path.join(path, ".git"))
+
+
+def ship_checkout():
+    """The lp checkout Ship writes into: the one this code runs from, else the
+    one $LP_REPO names. None for an installed copy with no checkout to commit
+    to, and then Ship is unavailable."""
+    for path in (repo_dir(), os.environ.get("LP_REPO")):
+        if _is_checkout(path):
+            return os.path.abspath(path)
+    return None
+
+
+def template_dir():
+    """Saved templates live next to the code in a checkout, and under
+    $XDG_DATA_HOME/lp-studio for an installed copy, whose code is read-only."""
+    if _is_checkout(repo_dir()):
+        return os.path.join(os.path.dirname(__file__), "templates")
+    base = os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
+    return os.path.join(base, "lp-studio", "templates")
+
+
+TEMPLATE_DIR = template_dir()
 
 FAMILIES = ["mandelbrot", "color", "nebula", "clouds", "smoke", "black", "clear"]
 
@@ -621,7 +644,11 @@ class StudioController(QObject):
         self._last_change = (None, 0.0)
         self._saved = self._state()
         self._loaded_ref = None         # the template Save may overwrite without asking
-        self.styles_root = None         # where shipped style files go (tests use a temp dir)
+        # Where shipped style files go (tests use a temp dir): this code's own
+        # styles in a checkout, the $LP_REPO checkout's for an installed copy.
+        self.checkout = ship_checkout()
+        self.styles_root = (None if self.checkout in (None, repo_dir())
+                            else os.path.join(self.checkout, "lpcore", "vinyl", "styles"))
         self.launch_prerender = self._launch_prerender
         self.paramsChanged.connect(self._update_guardrails)
         self.familyChanged.connect(self._update_guardrails)
@@ -1085,12 +1112,20 @@ class StudioController(QObject):
         supported = self._family in SHIPPABLE
         return {"name": name, "supported": supported, "valid": valid, "exists": bool(exists),
                 "builtin": builtin, "issues": list(self._guardrails),
-                "ok": supported and valid and not builtin}
+                "ok": self.canShip and supported and valid and not builtin}
+
+    @Property(bool, constant=True)
+    def canShip(self):
+        """Ship needs a checkout to write the style into and commit from."""
+        return self.checkout is not None
 
     @Slot(str, result=str)
     def ship(self, name):
         check = self.shipCheck(name)
         name = check["name"]
+        if not self.canShip:
+            self._set_status("Ship needs an lp checkout: start lp-studio with LP_REPO set to one")
+            return ""
         if not check["supported"]:
             self._set_status(f"{self._family.title()} styles can't be shipped as a style file yet")
             return ""
@@ -1113,7 +1148,9 @@ class StudioController(QObject):
 
     def _launch_prerender(self, name):
         proc = QProcess(self)
-        proc.setWorkingDirectory(repo_dir())
+        # python -m puts the working directory first on sys.path, so the
+        # render runs the checkout's lpcore and writes into its cache.
+        proc.setWorkingDirectory(self.checkout or repo_dir())
         proc.setProcessChannelMode(QProcess.MergedChannels)
         proc.finished.connect(lambda code, _status: self._prerender_finished(
             name, code, bytes(proc.readAll()).decode(errors="replace")))

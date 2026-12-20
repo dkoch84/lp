@@ -1,0 +1,6 @@
+#!/bin/sh
+# State the deck shares with lpcore (the Last.fm session) goes beside its
+# library database, not next to the read-only code.
+export LP_DATA_DIR="${LP_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/lp-deck}"
+export PYTHONPATH="/usr/lib/lp:/usr/lib/lp/vendor${PYTHONPATH:+:$PYTHONPATH}"
+exec /usr/bin/python3 -m lpdeck "$@"

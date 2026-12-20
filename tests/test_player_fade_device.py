@@ -122,6 +122,20 @@ def test_explicit_pause_mid_fade_is_not_repeated(playing):
     assert events == ["paused"]
 
 
+def test_output_devices_survive_a_stop(playing):
+    # libVLC empties a player's device list when it stops (seen on the kiosk
+    # with PulseAudio: two outputs while playing, none after stop() until the
+    # next play), which hid the speaker button. The list comes from a player
+    # that never plays, so a stop cannot change it. The dummy output here has
+    # no devices to list, so this pins the design; the kiosk proves the rest.
+    backend = playing
+    assert backend._device_probe is not backend.player
+    before = backend.output_devices()
+    backend.stop()
+    assert backend.output_devices() == before
+    assert backend._device_probe.get_state() == vlc.State.NothingSpecial
+
+
 def test_output_devices_and_choosing_one(playing):
     backend = playing
     devices = backend.output_devices()

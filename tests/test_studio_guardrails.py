@@ -334,3 +334,28 @@ def test_clouds_and_nebula_ship_and_load_back(shipper, monkeypatch, tmp_path, cl
         assert d.family == family
         mine = studio.build_style(d._params, family, d.advanced)['variant']
         assert _render(mine) == _render(variant)
+
+
+# --- an installed copy (no checkout next to the code) ---------------------------------------
+
+def test_installed_copy_saves_to_xdg_and_ships_only_into_lp_repo(tmp_path, monkeypatch, clock):
+    from lpstudio import studio as st
+    installed = tmp_path / 'usr-lib-lp'
+    installed.mkdir()
+    monkeypatch.setattr(st, 'repo_dir', lambda: str(installed))
+    monkeypatch.setenv('XDG_DATA_HOME', str(tmp_path / 'xdg'))
+    monkeypatch.delenv('LP_REPO', raising=False)
+    assert st.template_dir() == str(tmp_path / 'xdg' / 'lp-studio' / 'templates')
+
+    c = st.StudioController(clock=clock)
+    assert c.canShip is False
+    c.setFamily('smoke')
+    assert c.shipCheck('fresh-teal')['ok'] is False
+    assert c.ship('fresh-teal') == ''
+
+    checkout = tmp_path / 'lp'
+    (checkout / '.git').mkdir(parents=True)
+    monkeypatch.setenv('LP_REPO', str(checkout))
+    d = st.StudioController(clock=clock)
+    assert d.canShip is True
+    assert d.styles_root == str(checkout / 'lpcore' / 'vinyl' / 'styles')

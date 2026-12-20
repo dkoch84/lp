@@ -3,17 +3,19 @@ import math
 import os
 import threading
 import time
+import numpy as np
 import pygame
 import pygame.gfxdraw
 from pygame._sdl2 import video as sdl2_video
 
+from lp import arms, scene
+from lp.scene import PANEL_BG, fit_text, parse_color
 from lpcore.vinyl.settings import VinylSettings
 from lpcore.vinyl.render import VinylRenderer
 from lpcore.vinyl.catalog import (
     DARK_BG, INNER_GROOVE, OUTER_GROOVE, RECORD_SUPERSAMPLE)
 
 
-PANEL_BG = (22, 22, 22)
 TEXT_COLOR = (230, 230, 230)
 DIM_TEXT = (80, 80, 80)
 ACCENT = (200, 200, 200)
@@ -36,44 +38,24 @@ def tonearm_points(rec_cx, rec_cy, record_size, frac):
     return pivot, needle
 
 
-def parse_color(value, fallback):
-    """'#rrggbb' as an (r, g, b) tuple; anything else ('auto') is ``fallback``."""
-    if isinstance(value, str) and len(value) == 7 and value[0] == '#':
-        try:
-            return tuple(int(value[i:i + 2], 16) for i in (1, 3, 5))
-        except ValueError:
-            pass
-    return fallback
-
-
-def fit_text(font, text, max_w):
-    """`text`, tail-ellipsized until it renders within `max_w` px.
-
-    Song titles are the one metadata field here that regularly outruns the
-    panel, and the kiosk is read from across a room, so a title that slides off
-    the edge is worse than one that visibly stops. Binary search rather than a
-    character-at-a-time walk: proportional fonts make width non-linear in
-    length, but it is monotonic, which is all bisection needs.
-    """
-    if not text:
-        return text
-    if max_w <= 0:
-        return ''
-    if font.size(text)[0] <= max_w:
-        return text
-
-    ellipsis = '…'
-    if font.size(ellipsis)[0] > max_w:
-        return ''
-
-    lo, hi = 0, len(text)
-    while lo < hi:
-        mid = (lo + hi + 1) // 2
-        if font.size(text[:mid] + ellipsis)[0] <= max_w:
-            lo = mid
-        else:
-            hi = mid - 1
-    return text[:lo].rstrip() + ellipsis
+def arm_surface(pivot, needle):
+    """The tonearm as the scenes draw it: a light core in a dark casing, so it
+    reads over pale panels and busy records alike. Drawn at three times the
+    size and scaled down for smooth edges. Returns (surface, topleft)."""
+    pad, up = 8, 3
+    left, top = min(pivot[0], needle[0]) - pad, min(pivot[1], needle[1]) - pad
+    w = abs(pivot[0] - needle[0]) + 2 * pad
+    h = abs(pivot[1] - needle[1]) + 2 * pad
+    big = pygame.Surface((w * up, h * up), pygame.SRCALPHA)
+    a = pygame.Vector2(pivot[0] - left, pivot[1] - top) * up
+    b = pygame.Vector2(needle[0] - left, needle[1] - top) * up
+    along = (b - a).normalize() if a != b else pygame.Vector2(1, 0)
+    across = pygame.Vector2(-along.y, along.x)
+    for color, half, tip in (((25, 25, 28, 205), 3.0, 7.0), ((222, 222, 225, 255), 1.5, 5.0)):
+        wide = across * half * up
+        pygame.draw.polygon(big, color, (a + wide, b + wide, b - wide, a - wide))
+        pygame.draw.circle(big, color, b, tip * up)
+    return pygame.transform.smoothscale(big, (w, h)), (left, top)
 
 
 
@@ -200,6 +182,13 @@ class Display:
         self._shine_texture_key = None
         self._text_cache = {}
         self._needle_tex = None
+        # The scene around the record (lp.scene), rebuilt per album or look.
+        self._scene_key = None
+        self._scene = None
+        self._scene_fonts = None
+        self._arm_tex = None
+        self._arm_key = None
+        self._arm_kit = None         # (key, lp.arms.Arm, its textures)
 
         self.window = None
         self.renderer = None
@@ -469,7 +458,163 @@ class Display:
         dst.center = (self.width // 2, self.height // 2 + int(self.height * 0.08))
         tex.draw(dstrect=dst)
 
+    @property
+    def has_scene(self):
+        """False for the look the kiosk has always had, which keeps its own
+        drawing code; any other layout, background or font is a scene."""
+        st = self.settings
+        return (st.layout, st.background, st.font) != ('side', 'plain', 'classic')
+
     def _render_playing(self, status):
+        if self.has_scene:
+            self._render_scene(status)
+        else:
+            self._render_original(status)
+
+    def _build_scene(self, art_path, status):
+        """Everything that holds still for a whole album: where things go,
+        the backdrop texture, and the sleeve lying over the record."""
+        st = self.settings
+        if self._scene_fonts is None:
+            self._scene_fonts = scene.Fonts()
+        cover = scene.load_cover(art_path)
+        pal = scene.cover_palette(cover)
+        panel = self._panel_color()
+        flip = st.layout != 'sleeve'
+        w = self.width - (scene.art_width(self.width, self.height) if flip else 0)
+        behind, inks = scene.background(st.background, cover, pal, w, self.height, flip, panel)
+        spot = scene.place(st.layout, st.font, self._scene_fonts, inks, status,
+                           self.width, self.height)
+        surf = scene.backdrop(st.layout, st.background, cover, pal, spot,
+                              self.width, self.height, panel)
+        sleeve = None
+        if st.layout == 'sleeve':
+            over, at = scene.sleeve_surface(cover, spot, pal)
+            tex = sdl2_video.Texture.from_surface(self.renderer, over)
+            tex.blend_mode = pygame.BLENDMODE_BLEND
+            sleeve = (tex, pygame.Rect(at, over.get_size()), over)
+        ground = tuple(behind.reshape(-1, 3).mean(0))
+        return (spot, inks, sdl2_video.Texture.from_surface(self.renderer, surf), sleeve, ground)
+
+    def _render_scene(self, status):
+        st = self.settings
+        art_path, _ = self.player.get_current_song_info()
+        key = (art_path, status.get('artist'), status.get('album'), status.get('date'),
+               st.layout, st.background, st.font, self._panel_color())
+        if key != self._scene_key:
+            self._scene = self._build_scene(art_path, status)
+            self._scene_key = key
+        spot, inks, backdrop, sleeve, ground = self._scene
+
+        self.renderer.draw_color = (0, 0, 0)
+        self.renderer.clear()
+        backdrop.draw(dstrect=pygame.Rect(0, 0, self.width, self.height))
+        for word in spot.words + scene.track_words(spot, st.font, self._scene_fonts, inks, status):
+            self._draw_word(word)
+
+        cx, cy = spot.centre
+        self._record_rect = pygame.Rect(cx - spot.radius, cy - spot.radius,
+                                        2 * spot.radius, 2 * spot.radius)
+        if self.draw_record:
+            self._draw_record(status, art_path, self._record_rect, spot.radius)
+        arm = self.draw_record and self.draw_arm
+        in_groove = st.arm == 'groove'      # lies on the record: the sleeve covers it
+        if arm and in_groove:
+            self._draw_arm(status, art_path, (cx, cy), spot.radius, ground)
+        if sleeve:
+            sleeve[0].draw(dstrect=sleeve[1])
+        if arm and not in_groove:
+            self._draw_arm(status, art_path, (cx, cy), spot.radius, ground)
+
+    def _draw_arm(self, status, art_path, centre, radius, ground, wait=False):
+        """The tonearm of any look but the original's thin line. ``wait`` for
+        a redrawn arm (a video) or keep the record turning (the screen)."""
+        frac, kind = self._album_fraction(status), self.settings.arm
+        if kind == 'line':
+            ends = tonearm_points(*centre, radius, frac)
+            if ends != self._arm_key:            # moves a pixel every few seconds
+                surf, at = arm_surface(*ends)
+                self._arm_tex = (sdl2_video.Texture.from_surface(self.renderer, surf),
+                                 pygame.Rect(at, surf.get_size()))
+                self._arm_tex[0].blend_mode = pygame.BLENDMODE_BLEND
+                self._arm_key = ends
+            self._arm_tex[0].draw(dstrect=self._arm_tex[1])
+            return
+        coloured = kind in arms.COLOURED
+        if kind == 'groove':
+            ground = None
+        key = (kind, radius, coloured and (art_path, ground))
+        if self._arm_kit is None or self._arm_kit[0] != key:
+            accent = arms.PLAIN_ACCENT
+            if coloured:
+                accent = arms.accent_color(scene.cover_palette(scene.load_cover(art_path)), ground)
+            self._arm_kit = (key, arms.Arm(kind, radius, accent, frac), None)
+        _, arm, textures = self._arm_kit
+        if arm.refit(frac, wait) or textures is None:
+            textures = [self._sprite_texture(sprite) for sprite in arm.sprites]
+            self._arm_kit = (key, arm, textures)
+        for i, x, y, turn, scale in arm.poses(centre, frac):
+            w, h = (n * scale for n in arm.sprites[i].surface.get_size())
+            ax, ay = (n * scale for n in arm.sprites[i].anchor)
+            textures[i].draw(dstrect=pygame.FRect(x - ax, y - ay, w, h), angle=turn, origin=(ax, ay))
+
+    def _sprite_texture(self, sprite):
+        # Smoothed explicitly: from_surface follows SDL's default, which
+        # leaves a turned sprite with jagged edges.
+        tex = sdl2_video.Texture(self.renderer, sprite.surface.get_size(), depth=32, scale_quality=2)
+        tex.update(sprite.surface)
+        tex.blend_mode = pygame.BLENDMODE_ADD if sprite.glow else pygame.BLENDMODE_BLEND
+        return tex
+
+    def arm_layer(self, status, rect):
+        """The tonearm alone within ``rect``, as a Surface with alpha (for
+        lp.video). Drawn over black and over white: the difference is what
+        shows through, which works with any renderer."""
+        art_path, _ = self.player.get_current_song_info()
+        ground = self._scene[4] if self.has_scene else self._panel_color()
+        shots = []
+        for level in (0, 255):
+            self.renderer.draw_color = (level, level, level)
+            self.renderer.clear()
+            self._draw_arm(status, art_path, self._record_rect.center,
+                           self._record_rect.width // 2, ground, wait=True)
+            self.renderer.present()
+            shots.append(pygame.surfarray.array3d(
+                self.renderer.to_surface().subsurface(rect)).astype(np.float32))
+        alpha = np.clip(255 - (shots[1] - shots[0]).mean(2), 0, 255)
+        shown = alpha
+        if self.has_scene and self._scene[3] and self.settings.arm == 'groove':
+            # The caller's frame already has the sleeve on it: hide what it covers.
+            _, at, sleeve = self._scene[3]
+            cover = pygame.Surface(rect.size, pygame.SRCALPHA, 32)
+            cover.blit(sleeve, (at.x - rect.x, at.y - rect.y))
+            shown = alpha * (1 - pygame.surfarray.array_alpha(cover) / 255)
+        out = pygame.Surface(rect.size, pygame.SRCALPHA, 32)
+        color = shots[0] * 255 / np.maximum(alpha, 1)[..., None]
+        pygame.surfarray.blit_array(out, np.clip(color, 0, 255).astype(np.uint8))
+        pygame.surfarray.pixels_alpha(out)[:] = shown.astype(np.uint8)
+        return out
+
+    def _draw_word(self, word):
+        if not word.text:
+            return
+        cached = self._text_cache.get(('scene', word.slot))
+        look = (word.text, word.color, word.font)
+        if cached is None or cached[0] != look:
+            surf = word.font.render(word.text, True, word.color)
+            cached = (look, sdl2_video.Texture.from_surface(self.renderer, surf), surf.get_size())
+            self._text_cache[('scene', word.slot)] = cached
+        _, tex, (w, h) = cached
+        x = word.x - w if word.right else word.x
+        tex.draw(dstrect=pygame.Rect(x, word.baseline - word.font.get_ascent(), w, h))
+
+    @staticmethod
+    def _album_fraction(status):
+        progress = status.get('progress', {})
+        total = progress.get('album_duration', 0)
+        return min(progress.get('elapsed', 0) / total, 1.0) if total > 0 else 0.0
+
+    def _render_original(self, status):
         self.renderer.draw_color = self._frame_color()
         self.renderer.clear()
 
@@ -548,20 +693,10 @@ class Display:
             y += rect.h + int(self.height * 0.02)
 
         # Spinning record — size to fit remaining space
-        progress = status.get('progress', {})
-        album_dur = progress.get('album_duration', 0)
-        elapsed = progress.get('elapsed', 0)
-        boundaries = progress.get('track_boundaries', [])
-
         remaining_h = self.height - y - int(self.height * 0.06)
         max_by_width = (meta_width - pad * 2) // 2
         record_size = min(remaining_h // 2, max_by_width)
         record_size = max(record_size, 40)
-
-        # Get album path for vinyl style
-        album_path = None
-        with self.player._lock:
-            album_path = self.player.album_path
 
         rec_cx = meta_x + meta_width // 2
         rec_cy = y + record_size + int(self.height * 0.01)
@@ -570,6 +705,34 @@ class Display:
         self._record_rect = rec_dst
         if not self.draw_record:
             return
+
+        self._draw_record(status, art_path, rec_dst, record_size)
+
+        if not self.draw_arm:
+            return
+        if self.settings.arm != 'line':
+            self._draw_arm(status, art_path, (rec_cx, rec_cy), record_size, self._panel_color())
+            return
+
+        # Needle: drawn on top, not rotating with the record
+        frac = self._album_fraction(status)
+        (pivot_x, pivot_y), (needle_x, needle_y) = tonearm_points(rec_cx, rec_cy, record_size, frac)
+
+        # Tonearm: two parallel lines to simulate the old width=2
+        self.renderer.draw_color = TONEARM_COLOR
+        self.renderer.draw_line((pivot_x, pivot_y), (needle_x, needle_y))
+        self.renderer.draw_line((pivot_x, pivot_y + 1), (needle_x, needle_y + 1))
+
+        # Needle dot: pre-built tiny texture
+        self._needle_tex.draw(dstrect=pygame.Rect(needle_x - 4, needle_y - 4, 9, 9))
+
+    def _draw_record(self, status, art_path, rec_dst, record_size):
+        """The spinning disc: body, grooves and the shine that stays put."""
+        progress = status.get('progress', {})
+        album_dur = progress.get('album_duration', 0)
+        boundaries = progress.get('track_boundaries', [])
+        with self.player._lock:
+            album_path = self.player.album_path
 
         # Body: supersampled texture, GPU downscales 2:1 during draw.
         body_key = (album_path, self.settings.style, self.settings.label,
@@ -612,18 +775,3 @@ class Display:
         self._grooves_texture.draw(dstrect=rec_dst, angle=self._record_angle)
         # Drawn WITHOUT angle — the reflection stays fixed as the disc spins.
         self._shine_texture.draw(dstrect=rec_dst)
-
-        if not self.draw_arm:
-            return
-
-        # Needle — drawn on top, not rotating with the record
-        frac = min(elapsed / album_dur, 1.0) if album_dur > 0 else 0.0
-        (pivot_x, pivot_y), (needle_x, needle_y) = tonearm_points(rec_cx, rec_cy, record_size, frac)
-
-        # Tonearm — two parallel lines to simulate the old width=2
-        self.renderer.draw_color = TONEARM_COLOR
-        self.renderer.draw_line((pivot_x, pivot_y), (needle_x, needle_y))
-        self.renderer.draw_line((pivot_x, pivot_y + 1), (needle_x, needle_y + 1))
-
-        # Needle dot — pre-built tiny texture
-        self._needle_tex.draw(dstrect=pygame.Rect(needle_x - 4, needle_y - 4, 9, 9))

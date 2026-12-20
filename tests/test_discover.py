@@ -12,7 +12,9 @@ import io
 import json
 import os
 import sys
+import time
 import urllib.error
+import urllib.parse
 import wave
 
 import pytest
@@ -22,7 +24,7 @@ from mutagen.wave import WAVE
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from lpdiscover import mb, tags
+from lpdiscover import listens, mb, tags, thumbs, tidy
 from lpdiscover.api import create_app
 from lpdiscover.db import Database
 from lpdiscover.scan import album_folders, scan
@@ -179,7 +181,7 @@ def test_disc_folders_fold_into_one_album(library):
 
 def test_scan_indexes_albums_tracks_and_tag_credits(library, db):
     r = scan(db, str(library))
-    assert r == {"albums": 3, "read": 3, "removed": 0}
+    assert r == {"albums": 3, "read": 3, "removed": 0, "held": ""}
     rows = {a["title"]: a for a in db.con.execute("SELECT * FROM albums")}
     assert rows["Mirror"]["release_mbid"] == REL
     assert rows["Mirror"]["track_count"] == 3
@@ -204,6 +206,103 @@ def test_a_rescan_reads_only_what_changed(library, db):
     r = scan(db, str(library))
     assert r["removed"] == 1
     assert db.con.execute("SELECT COUNT(*) FROM albums").fetchone()[0] == 2
+
+
+def test_a_missing_or_empty_share_keeps_the_index(library, db, tmp_path):
+    scan(db, str(library))
+    r = scan(db, str(tmp_path / "unmounted"))
+    assert r["removed"] == 0 and "missing" in r["held"]
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    r = scan(db, str(empty))
+    assert r["removed"] == 0 and r["held"]
+    assert db.con.execute("SELECT COUNT(*) FROM albums").fetchone()[0] == 3
+    assert scan(db, str(empty), force=True)["removed"] == 3
+
+
+def test_most_of_a_big_library_missing_is_held_back(db, tmp_path, monkeypatch):
+    from lpdiscover import scan as scanmod
+    monkeypatch.setattr(scanmod, "MASS_MIN", 2)
+    root = tmp_path / "m"
+    for name in ("a", "b", "c"):
+        (root / name).mkdir(parents=True)
+        (root / name / "01.wav").write_bytes(b"")
+    scan(db, str(root))
+    import shutil
+    shutil.rmtree(root / "a")
+    shutil.rmtree(root / "b")
+    assert scan(db, str(root))["held"]
+    shutil.rmtree(root / "c")
+    (root / "d").mkdir()
+    (root / "d" / "01.wav").write_bytes(b"")
+    assert scan(db, str(root))["held"]           # three of three gone
+    assert scan(db, str(root), force=True)["removed"] == 3
+
+
+def test_recently_played_albums_need_a_sitting_of_them(library, db):
+    scan(db, str(library))
+    ids = {r["title"]: r["id"] for r in db.con.execute("SELECT id, title FROM albums")}
+    t = 1_700_000_000
+    rows = [(t, REC[0], "", "Glass Bell"), (t + 200, REC[1], "", "Glass Bell"),   # two of three
+            (t + 9000, REC[0], "", "Glass Bell"), (t + 9200, REC[1], "", "Glass Bell"),
+            (t + 9400, REC[2], "", "Glass Bell"),                                  # a sitting
+            (t + 5000, "Rough", "", "glass bell"),        # by name; one track is the album
+            (t + 6000, "One", "", "Other Band"),          # one of two: not the album
+            (t + 7000, "Elsewhere", "", "Nobody")]
+    with db.con:
+        db.con.executemany("INSERT INTO listens VALUES (?, ?, ?, ?)", rows)
+    assert listens.recent_albums(db) == [(ids["Mirror"], t + 9400), (ids["Demos"], t + 5000)]
+    assert listens.recent_albums(db, limit=1) == [(ids["Mirror"], t + 9400)]
+    got = TestClient(create_app(db)).get("/api/albums/listened").json()
+    assert [(a["title"], a["listened"]) for a in got] == [("Mirror", t + 9400), ("Demos", t + 5000)]
+
+
+def test_a_recording_on_two_albums_goes_to_the_one_played_then(library, db):
+    scan(db, str(library))
+    ids = {r["title"]: r["id"] for r in db.con.execute("SELECT id, title FROM albums")}
+    with db.con:                       # Box's first track is the same recording as Mirror's
+        db.con.execute("UPDATE tracks SET recording_mbid=? WHERE title='One'", (REC[0],))
+        db.con.execute("UPDATE tracks SET recording_mbid=? WHERE title='Two'", (REC[2] + "b",))
+        db.con.executemany("INSERT INTO listens VALUES (?, ?, '', 'Other Band')",
+                           [(100, REC[0]), (300, REC[2] + "b")])
+    assert listens.recent_albums(db) == [(ids["Box"], 300)]
+
+
+def test_tidy_clears_what_deleted_albums_leave(library, db, tmp_path):
+    scan(db, str(library))
+    data = tmp_path / "data"
+    covers, photos = data / "covers", data / "images" / "artist"
+    covers.mkdir(parents=True)
+    photos.mkdir(parents=True)
+    kept_cover, stale_cover, marker = covers / "keep.jpg", covers / "old.jpg", covers / "x.none"
+    for f in (kept_cover, stale_cover, marker):
+        f.write_bytes(b"x")
+    photo = photos / "m.jpg"
+    photo.write_bytes(b"x")
+    mirror = db.con.execute("SELECT id, path FROM albums WHERE title='Mirror'").fetchone()
+    gone = str(library / "Gone Band" / "1999 - Gone")
+    with db.con:
+        db.con.execute("UPDATE albums SET cover_path=? WHERE id=?", (str(kept_cover), mirror["id"]))
+        for key in ("lib:" + mirror["path"], "lib:" + gone, "bc:https://x.bandcamp.com/album/y"):
+            db.con.execute("INSERT INTO vibes (key, status, analysed_at) VALUES (?, 'ok', 0)", (key,))
+            db.con.execute("INSERT INTO vibe_links (src, dst) VALUES (?, 'https://z')", (key,))
+        db.con.execute("INSERT INTO vibe_bandcamp (key, checked_at) VALUES (?, 0)", ("lib:" + gone,))
+    folder = str(data / "thumbs")
+    live = [thumbs.path_for(str(kept_cover), s, folder) for s in thumbs.SIZES]
+    live.append(thumbs.path_for(str(photo), thumbs.SMALL, folder))
+    dead = os.path.join(folder, "ab", "ab" + "0" * 38 + ".jpg")
+    for f in live + [dead]:
+        os.makedirs(os.path.dirname(f), exist_ok=True)
+        open(f, "wb").close()
+    assert tidy.orphans(db, str(data), min_age=3600) == {"vibes": 1, "covers": 0, "thumbs": 0}
+    r = tidy.orphans(db, str(data), min_age=-1)    # old enough now
+    assert r == {"vibes": 0, "covers": 1, "thumbs": 1}
+    keys = {k for (k,) in db.con.execute("SELECT key FROM vibes")}
+    assert keys == {"lib:" + mirror["path"], "bc:https://x.bandcamp.com/album/y"}
+    assert db.con.execute("SELECT COUNT(*) FROM vibe_links").fetchone()[0] == 2
+    assert db.con.execute("SELECT COUNT(*) FROM vibe_bandcamp").fetchone()[0] == 0
+    assert kept_cover.exists() and marker.exists() and not stale_cover.exists()
+    assert all(os.path.exists(f) for f in live) and not os.path.exists(dead)
 
 
 # --- MusicBrainz ---
@@ -524,6 +623,64 @@ def test_scout_fetches_sources_then_details(db):
     assert f"artist/{TOOLISH}?artist-rels" in client.urls
     assert desc.described == [SIMILAR_BAND]
     assert outside.load_kind(db, "lb-pop")[SIMILAR_BAND]["total_user_count"] == 1200
+
+
+def test_what_bandcamp_fans_also_bought_is_found_on_musicbrainz_and_suggested(db):
+    """The fans of Toolish's records also bought an Otolith album (on the
+    band's own Bandcamp) and a Grey Band album (on a label's): the scout
+    finds both on MusicBrainz, and they come up beyond the library."""
+    from fastapi.testclient import TestClient
+    from lpdiscover import mb, outside
+    from lpdiscover.api import create_app
+    otolith, grey = "0707070a-0000-0000-0000-000000000001", "0707070a-0000-0000-0000-000000000002"
+    _outside_library(db)
+    db.con.executemany("INSERT INTO vibe_links (src, dst, artist, title) VALUES (?, ?, ?, ?)", [
+        ("lib:/m/1", "https://theotolith.bandcamp.com/album/folium-limina", "The Otolith", "F"),
+        ("lib:/m/2", "https://theotolith.bandcamp.com/album/folium-limina", "The Otolith", "F"),
+        ("lib:/m/1", "https://somelabel.bandcamp.com/album/grey", "Grey Band", "Grey"),
+        ("lib:/m/1", "https://somelabel.bandcamp.com/album/common", "Common Name", "C"),
+        ("lib:/m/1", "https://toolish.bandcamp.com/album/r", "Toolish", "Record 3")])
+    db.con.commit()
+
+    class Client:
+        urls = []
+
+        def fetch(self, url, body=None):
+            self.urls.append(url)
+            if "/url?" in url and "theotolith" in url:
+                return 200, {"relations": [{"type": "bandcamp",
+                                            "artist": {"id": otolith, "name": "The Otolith"}}]}
+            if "/url?" in url:
+                return 404, None
+            if "Grey" in urllib.parse.unquote(url):
+                return 200, {"artists": [{"id": grey, "name": "Grey Band"},
+                                         {"id": "x", "name": "Grey Band Tribute"}]}
+            return 200, {"artists": [{"id": "a", "name": "Common Name"},
+                                     {"id": "b", "name": "Common Name"}]}
+
+    scout = outside.Scout(db, Client(), None, None)
+    for item in [(outside.bandcamp_key(u, n), u, n) for u, n in (
+            ("https://theotolith.bandcamp.com/album/folium-limina", "The Otolith"),
+            ("https://somelabel.bandcamp.com/album/grey", "Grey Band"),
+            ("https://somelabel.bandcamp.com/album/common", "Common Name"))]:
+        scout._fans(item)
+    assert mb.cached(db, "bc-artist", "somelabel.bandcamp.com|commonname")[0] == 404   # two of them
+    cands = {c["name"]: c for c in outside.candidates(db)}
+    both = cands["The Otolith"]["sources"][TOOLISH]["fans"]     # fans of both records
+    one = cands["Grey Band"]["sources"][TOOLISH]["fans"]        # fans of one of the two
+    assert both > 0 and one == pytest.approx(both / 2)
+    assert "Toolish" not in cands and "Common Name" not in cands
+    mb.store(db, "rg-browse", otolith, 200, {"release-groups": [
+        {"id": "11111111-2222-3333-4444-000000000001", "title": "Folium Limina",
+         "primary-type": "Album", "first-release-date": "2022"}]})
+    db.con.execute("INSERT INTO info (kind, mbid, status, data, image, fetched_at) "
+                   "VALUES ('artist', ?, 200, ?, '', ?)",
+                   (otolith, json.dumps({"name": "The Otolith"}), time.time()))
+    db.con.commit()
+    got = TestClient(create_app(db)).get("/api/albums/1/beyond").json()["albums"]
+    assert ("The Otolith", "Folium Limina", "Toolish fans bought it") in \
+        [(x["artist"], x["album"]["title"], x["why"]) for x in got]
+    assert next(x for x in got if x["artist"] == "The Otolith")["mbid"] == otolith
 
 
 def test_a_small_bill_counts_more_than_a_festival(db):

@@ -1,0 +1,30 @@
+# Maintainer: Daniel Koch <dkoch84@gmail.com>
+pkgname=lp-deck
+pkgver=0.r106
+pkgrel=1
+pkgdesc="Desktop music player that plays albums on a spinning vinyl record"
+arch=('x86_64')
+url="https://github.com/dkoch84/lp"
+license=('GPL-3.0-or-later')
+depends=("lp-core=$pkgver" 'pyside6' 'python-dbus-next')
+optdepends=(
+    'ffmpeg: Video... renders an album to an .mp4'
+    'python-tqdm: a progress bar for python -m lp.video in a terminal'
+)
+options=('!debug' '!strip')
+source=("lp-$pkgver.tar.gz" "lp-deck" "lp-deck.desktop")
+sha256sums=('SKIP' 'SKIP' 'SKIP')
+
+package() {
+    cd "lp-$pkgver"
+    local lib="$pkgdir/usr/lib/lp"
+    install -dm755 "$lib"
+    # lp (the kiosk package) comes along for lp.video, which Video... runs.
+    cp -r --no-preserve=mode lpdeck lp "$lib/"
+    rm -rf "$lib/lp/cache" "$lib"/lpdeck/*.png
+    /usr/bin/python3 -m compileall -q -s "$pkgdir" -p / "$lib"
+    install -Dm755 "$srcdir/lp-deck" "$pkgdir/usr/bin/lp-deck"
+    install -Dm644 "$srcdir/lp-deck.desktop" "$pkgdir/usr/share/applications/lp-deck.desktop"
+    install -Dm644 static/icons/icon-512.png "$pkgdir/usr/share/icons/hicolor/512x512/apps/lp-deck.png"
+    install -Dm644 static/icons/icon-192.png "$pkgdir/usr/share/icons/hicolor/192x192/apps/lp-deck.png"
+}

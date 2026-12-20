@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=lp-studio
+GenericName=Vinyl Style Editor
+Comment=Design the vinyl styles lp plays records on
+Exec=lp-studio
+Icon=lp-studio
+Terminal=false
+Categories=Graphics;AudioVideo;
+Keywords=vinyl;style;fractal;nebula;
+StartupWMClass=lp-studio

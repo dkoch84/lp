@@ -1011,7 +1011,15 @@ class Controller(QObject):
         spec = self.vinyl_now()
         s = spec["settings"] if spec else VinylSettings()
         return {"style": s.style, "label": s.label, "brightness": s.brightness,
-                "effects": list(s.effects), "grooves": s.grooves}
+                "effects": list(s.effects), "grooves": s.grooves,
+                "labelText": self._label_text_state(s)}
+
+    @staticmethod
+    def _label_text_state(s):
+        return {"mode": s.label_text, "font": s.label_font,
+                "artist_color": s.artist_color, "album_color": s.album_color,
+                "decor1": s.decor1, "decor1_color": s.decor1_color,
+                "decor2": s.decor2, "decor2_color": s.decor2_color}
 
     @Slot(str, str, str, int)
     def setVinyl(self, scope, style, label, brightness):
@@ -1041,6 +1049,38 @@ class Controller(QObject):
         """Groove treatments: how the grooves catch the light, one per record."""
         from lpcore.vinyl.catalog import GROOVE_TREATMENTS
         return [{"value": k, "label": v} for k, v in GROOVE_TREATMENTS.items()]
+
+    @Property("QVariantMap", constant=True)
+    def labelTextOptions(self):
+        """What the label-text controls offer: the text layouts, the fonts this
+        machine can draw, and the critters for the two decor slots."""
+        from lpcore.vinyl.catalog import DECOR_EMOJI, LABEL_TEXT_MODES
+        from lpcore.vinyl.render import available_label_fonts
+        names = {"none": "Off", "curved": "Curved", "straight": "Straight",
+                 "blocky": "Blocky"}
+        fonts = {"dejavuserif": "DejaVu Serif", "dejavusans": "DejaVu Sans",
+                 "dejavusansmono": "DejaVu Sans Mono", "bebasneue": "Bebas Neue",
+                 "notoserif": "Noto Serif", "notosans": "Noto Sans"}
+        return {
+            "modes": [{"value": m, "label": names.get(m, m.title())}
+                      for m in LABEL_TEXT_MODES],
+            "fonts": [{"value": f, "label": fonts.get(f, f.title())}
+                      for f in available_label_fonts()],
+            "decors": [{"value": d, "label": d.title()}
+                       for d in ("none", "random", *DECOR_EMOJI)],
+        }
+
+    @Slot(str, "QVariantMap")
+    def setVinylLabelText(self, scope, changes):
+        """Write label-text settings (keys as in `currentVinyl().labelText`) at
+        scope, keeping every other setting there."""
+        keys = {"mode": "label_text", "font": "label_font"}
+        allowed = {"artist_color", "album_color", "decor1", "decor1_color",
+                   "decor2", "decor2_color"}
+        mapped = {keys.get(k, k): v for k, v in changes.items()
+                  if k in keys or k in allowed}
+        if mapped:
+            self._save_vinyl_change(scope, **mapped)
 
     @Slot(str, "QVariantList")
     def setVinylEffects(self, scope, effects):

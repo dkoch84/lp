@@ -59,6 +59,9 @@ MAX_DEPTH = 3                   # also-bought steps from the library
 DAILY = 400                     # albums heard from outside per day, at most
 RETRY_AFTER = 7 * 86400         # try an album that failed again after a week
 BANDCAMP_AGAIN = 90 * 86400     # look for a library album on Bandcamp again
+SAME_RECORD = 0.99              # raw sound this close to a library album: the same record
+NOT_INTO_FREE = 0.18            # a style you are not into, up to this much, costs nothing
+NOT_INTO_PENALTY = 1.0          # past that, how hard an album is held back for it
 # The mood and theme words that say something about how music sounds (the
 # rest are uses: film, advertising, sport, christmas), as they are shown.
 SOUND_WORDS = {"calm": "calm", "cool": "cool", "dark": "dark", "deep": "deep",
@@ -445,6 +448,13 @@ def lib_key(path):
     return "lib:" + path
 
 
+def name_key(name):
+    """A name to compare by that also ignores word order and "&" against
+    "and": "Pijn & Conjurer" is "Conjurer and Pijn"."""
+    words = re.findall(r"\w+", (name or "").casefold())
+    return " ".join(sorted(w for w in words if w not in ("and", "the")))
+
+
 # ---------- taste and the lens ----------
 
 def album_taste(db, now=None):
@@ -521,7 +531,11 @@ class Lens:
 class Space:
     """Everything heard, seen through the lens: what the API ranks with."""
 
-    def __init__(self, db, models_dir=None):
+    def __init__(self, db, models_dir=None, not_into=()):
+        """not_into: style names (as Discogs-EffNet spells them, any case,
+        such as "hardcore" or "black metal") you are not into. How much of
+        them an album has then neither makes it close nor far, and albums
+        mostly made of them are held back."""
         from lpdiscover import outside
         self.rows = load(db)
         albums = {r["path"]: r for r in db.con.execute(
@@ -543,8 +557,17 @@ class Space:
             return
         self.lens = Lens([self.rows[k]["vec"] for k in self.lib],
                          [self.taste[k] for k in self.lib])
-        self.u = dict(zip(self.lib + self.outside,
-                          self.lens([self.rows[k]["vec"] for k in self.lib + self.outside])))
+        keys = self.lib + self.outside
+        names = [n.casefold() for n in style_names(models_dir)] if models_dir else []
+        unwanted = {w.casefold().strip() for w in not_into or ()}
+        self.not_into_idx = [i for i, n in enumerate(names) if n in unwanted]
+        self.not_into = {}
+        if self.not_into_idx:
+            styles = np.array([self.rows[k]["styles"] for k in keys])[:, self.not_into_idx]
+            self.not_into = dict(zip(keys, styles.max(1)))
+            self.u = dict(zip(keys, self._without(keys, styles)))
+        else:
+            self.u = dict(zip(keys, self.lens([self.rows[k]["vec"] for k in keys])))
         order = sorted(self.lib, key=lambda k: -self.taste[k])
         self.loved = order[:max(3, int(len(order) * LOVED))]
         self._loved_u = np.array([self.u[k] for k in self.loved])
@@ -557,6 +580,35 @@ class Space:
                              for a in albums.values()}
         self.owned_artists = {outside.norm(a["artist"]) for a in albums.values()}
         self.owned_artists |= {outside.norm(n) for n, _ in outside.library_artists(db).values()}
+        self.owned_titles |= {(name_key(a["artist"]), outside.norm(a["title"]))
+                              for a in albums.values()}
+        self.owned_names = {name_key(a["artist"]) for a in albums.values()}
+        self.owned_names |= {name_key(n) for n, _ in outside.library_artists(db).values()}
+        # outside albums that are a library album under another name (a split
+        # credited the other way round, a retitled reissue): same sound
+        lib_v = np.array([self.rows[k]["vec"] for k in self.lib], np.float64)
+        lib_v /= np.maximum(np.linalg.norm(lib_v, axis=1, keepdims=True), 1e-9)
+        self.same_record = set()
+        for k in self.outside:
+            v = np.asarray(self.rows[k]["vec"], np.float64)
+            if float((lib_v @ v).max()) / max(np.linalg.norm(v), 1e-9) > SAME_RECORD:
+                self.same_record.add(k)
+
+    def _without(self, keys, styles):
+        """Every album in the lens' space with the directions that carry the
+        unwanted styles taken out: unit vectors, as Lens gives them."""
+        z = (np.array([self.rows[k]["vec"] for k in keys], np.float64) - self.lens.mean) \
+            @ self.lens.basis * self.lens.scale * self.lens.weights
+        zc = z - z.mean(0)
+        dirs = []
+        for col in styles.T.astype(np.float64):
+            if col.std() > 1e-3:
+                w, *_ = np.linalg.lstsq(zc, col - col.mean(), rcond=None)
+                dirs.append(w)
+        if dirs:
+            q, _ = np.linalg.qr(np.array(dirs).T)
+            z = z - (z @ q) @ q.T
+        return z / np.maximum(np.linalg.norm(z, axis=1, keepdims=True), 1e-9)
 
     def near_loved(self, key):
         """How close an album is to the ones you love most (the best few)."""
@@ -566,7 +618,13 @@ class Space:
     def owned(self, r):
         from lpdiscover.outside import norm
         return (r["rg_mbid"] and r["rg_mbid"] in self.owned_rgs) or \
-            (norm(r["artist"]), norm(r["title"])) in self.owned_titles
+            (norm(r["artist"]), norm(r["title"])) in self.owned_titles or \
+            (name_key(r["artist"]), norm(r["title"])) in self.owned_titles or \
+            r["key"] in getattr(self, "same_record", ())
+
+    def artist_owned(self, name):
+        from lpdiscover.outside import norm
+        return norm(name) in self.owned_artists or name_key(name) in self.owned_names
 
     def words(self, key, against=None, n=3):
         """The mood words that stand out in an album against your library
@@ -589,17 +647,20 @@ class Space:
         """(score, key) for every outside album, best first; one album per
         artist."""
         from lpdiscover.outside import norm
+        exclude = {name_key(a) for a in exclude_artists} | set(exclude_artists)
         best = {}
         for key in self.outside:
             r = self.rows[key]
             a = norm(r["artist"])
-            if a in exclude_artists or self.owned(r):
+            if a in exclude or name_key(r["artist"]) in exclude or self.owned(r):
                 continue
-            if not owned_artists_ok and a in self.owned_artists:
+            mine = self.artist_owned(r["artist"])
+            if not owned_artists_ok and mine:
                 continue
             sim = float(self.u[key] @ target_u)
             score = (1 - NEAR_LOVED) * sim + NEAR_LOVED * self.near_loved(key)
-            if a in self.owned_artists:
+            score -= NOT_INTO_PENALTY * max(float(self.not_into.get(key, 0)) - NOT_INTO_FREE, 0)
+            if mine:
                 score -= 0.03                 # a band you have: new to you, not news
             if a not in best or score > best[a][0]:
                 best[a] = (score, key)
@@ -631,8 +692,9 @@ class VibeScout:
     also bought, on its own thread."""
 
     def __init__(self, db, models_dir, bandcamp, daily=DAILY, youtube=True,
-                 analyzer=None, threads=4, images_dir=None):
+                 analyzer=None, threads=4, images_dir=None, not_into=()):
         self.db = db
+        self.not_into = not_into
         self.images_dir = images_dir   # where artist photos go (info.Enricher's)
         self.models_dir = models_dir
         self.bandcamp = bandcamp
@@ -901,7 +963,7 @@ class VibeScout:
             ensure_models(self.models_dir)
             self.analyzer = Analyzer(self.models_dir, self.threads)
         self._library()
-        space = Space(self.db, self.models_dir)
+        space = Space(self.db, self.models_dir, self.not_into)
         # library albums on Bandcamp: asked for first, then the ones you love
         checked = {r[0] for r in self.db.con.execute(
             "SELECT key FROM vibe_bandcamp WHERE checked_at > ?", (time.time() - BANDCAMP_AGAIN,))}

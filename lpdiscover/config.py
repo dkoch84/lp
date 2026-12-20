@@ -19,6 +19,10 @@
       daily: 400                  # albums beyond the library heard per day, at most
       youtube: true               # hear an album on YouTube when Bandcamp has no stream
       threads: 4                  # CPU threads for the models
+      not_into: []                # styles you are not into, as the model names them
+                                  # (e.g. [hardcore, black metal]): how much of them an
+                                  # album has stops counting as closeness, and albums
+                                  # mostly made of them are held back
 """
 import os
 
@@ -32,7 +36,7 @@ DEFAULTS = {
     "musicbrainz": {"fetch": True},
     "listenbrainz": {"token": ""},
     "vibe": {"enabled": True, "models_dir": "~/.cache/lp-discover/models", "daily": 400,
-             "youtube": True, "threads": 4},
+             "youtube": True, "threads": 4, "not_into": []},
 }
 
 

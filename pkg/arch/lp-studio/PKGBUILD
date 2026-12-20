@@ -1,0 +1,25 @@
+# Maintainer: Daniel Koch <dkoch84@gmail.com>
+pkgname=lp-studio
+pkgver=0.r106
+pkgrel=1
+pkgdesc="Authoring tool for lp's vinyl styles"
+arch=('x86_64')
+url="https://github.com/dkoch84/lp"
+license=('GPL-3.0-or-later')
+depends=("lp-core=$pkgver" 'pyside6')
+options=('!debug' '!strip')
+source=("lp-$pkgver.tar.gz" "lp-studio" "lp-studio.desktop")
+sha256sums=('SKIP' 'SKIP' 'SKIP')
+
+package() {
+    cd "lp-$pkgver"
+    local lib="$pkgdir/usr/lib/lp"
+    install -dm755 "$lib"
+    cp -r --no-preserve=mode lpstudio "$lib/"
+    rm -rf "$lib/lpstudio/templates"
+    /usr/bin/python3 -m compileall -q -s "$pkgdir" -p / "$lib"
+    install -Dm755 "$srcdir/lp-studio" "$pkgdir/usr/bin/lp-studio"
+    install -Dm644 "$srcdir/lp-studio.desktop" "$pkgdir/usr/share/applications/lp-studio.desktop"
+    install -Dm644 static/icons/icon-512.png "$pkgdir/usr/share/icons/hicolor/512x512/apps/lp-studio.png"
+    install -Dm644 static/icons/icon-192.png "$pkgdir/usr/share/icons/hicolor/192x192/apps/lp-studio.png"
+}

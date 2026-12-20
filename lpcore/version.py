@@ -12,10 +12,11 @@ import os
 import subprocess
 
 # Bumped per release; used when git metadata isn't available at runtime.
-RELEASE_NAME = 'hifi-switch'
+RELEASE_NAME = 'the-complexity-of-light'
 
 # How a release's tag reads in the web UI (tags can't hold spaces or '&').
 RELEASE_TITLES = {
+    'the-complexity-of-light': 'The Complexity of Light',
     'karmanjakah': 'Karmanjakah',
     'hifi-switch': 'HiFi Switch',
     'tappy-draggy': 'Tappy/Draggy',

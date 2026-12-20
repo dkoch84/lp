@@ -1236,6 +1236,14 @@ function closeAudioSheet() {
   audioSheet.classList.add('hidden');
 }
 
+// The button's own visibility depends on the list, so it can't be the only
+// way to refresh it: ask again whenever the page comes back into view (the
+// phone unlocked, the tab reopened), or a list read while an output was
+// missing would keep the button hidden until a reload.
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') loadAudio();
+});
+
 audioBtn.addEventListener('click', openAudioSheet);
 $('#audio-sheet-close').addEventListener('click', closeAudioSheet);
 $('#audio-sheet-backdrop').addEventListener('click', closeAudioSheet);

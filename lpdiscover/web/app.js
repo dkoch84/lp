@@ -95,14 +95,14 @@ function fmtDate(d) {
   return day ? `${Number(day)} ${month} ${y}` : `${month} ${y}`;
 }
 
-function ago(epoch) {
+function ago(epoch, verb = 'Added') {
   if (!epoch) return '';
   const days = Math.floor((Date.now() / 1000 - epoch) / 86400);
-  if (days < 1) return 'Added today';
-  if (days < 2) return 'Added yesterday';
-  if (days < 60) return `Added ${days} days ago`;
-  if (days < 730) return `Added ${Math.round(days / 30)} months ago`;
-  return `Added ${Math.round(days / 365)} years ago`;
+  if (days < 1) return `${verb} today`;
+  if (days < 2) return `${verb} yesterday`;
+  if (days < 60) return `${verb} ${days} days ago`;
+  if (days < 730) return `${verb} ${Math.round(days / 30)} months ago`;
+  return `${verb} ${Math.round(days / 365)} years ago`;
 }
 
 function hue(text) {
@@ -290,8 +290,9 @@ function greeting() {
 }
 
 async function pageHome() {
-  const [status, stats, recent, artists, disc, rec] = await Promise.all([
-    api('status'), api('stats?limit=24'), api('albums?sort=added&limit=24'), api('artists'),
+  const [status, stats, recent, played, artists, disc, rec] = await Promise.all([
+    api('status'), api('stats?limit=24'), api('albums?sort=added&limit=24'),
+    api('albums/listened?limit=24').catch(() => []), api('artists'),
     api('discover?paths=0&threads=0'), api('recommended?limit=24')]);
   const albums = await allAlbums();
   const maxDecade = Math.max(1, ...stats.decades.map((d) => d.albums));
@@ -312,6 +313,8 @@ async function pageHome() {
     el('section', {class: 'band'},
       sectionHead('Recently added', {more: albumsHref({sort: 'added'})}),
       row(recent.map((a) => albumTile(a, undefined, ago(a.added))))),
+    played.length ? section('Recently played',
+      row(played.map((a) => albumTile(a, undefined, ago(a.listened, 'Played'))))) : null,
     section('Artists', row(faces.slice(0, 24).map(artistTile)), {more: '#/artists'}),
     stats.genres.length ? section('Genres', row(stats.genres.map(genreTile)), {more: '#/genres'}) : null,
     rec.artists.length ? section('For you', row(rec.artists.map((a) => outsideCard(a))), {more: '#/discover'}) : null,
@@ -473,7 +476,8 @@ function trackItem(t, albumArtist) {
     t.artist && t.artist !== albumArtist ? el('span', {class: 'artist'}, t.artist) : null,
     writers.length ? el('span', {class: 'writers'}, `Written by ${writers.join(', ')}`) : null),
   t.credits.length ? el('span', {class: 'badge'}, t.credits.length) : el('span', {}),
-  el('span', {class: 'len'}, duration(t.duration))), extra);
+  el('span', {class: 'len'}, duration(t.duration))));
+  if (extra) li.append(extra);
   return li;
 }
 
@@ -1048,8 +1052,50 @@ const pages = {
   discover: pageDiscover,
 };
 
+// Scroll memory. Pages are built after an await, so the browser's own
+// restoration runs against an empty page; take it over. Every history entry
+// gets an id in history.state, scrolling records the position for the entry
+// on screen, and Back or Forward (an entry that already has an id) returns to
+// it. A new navigation has no id yet and starts at the top. Positions live in
+// memory, copied to sessionStorage so a reload keeps them.
+history.scrollRestoration = 'manual';
+const scrolls = new Map(JSON.parse(sessionStorage.getItem('scrolls') || '[]'));
+let shownEntry = null;                        // id of the entry on screen
+addEventListener('scroll', () => {
+  if (shownEntry) scrolls.set(shownEntry, window.scrollY);
+}, {passive: true});
+addEventListener('pagehide', () => {
+  sessionStorage.setItem('scrolls', JSON.stringify([...scrolls].slice(-100)));
+});
+
+function entryId() {
+  let id = history.state?.entry;
+  if (!id) {
+    id = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+    history.replaceState({...history.state, entry: id}, '');
+  }
+  return id;
+}
+
+// The page may not yet be tall enough to reach the saved spot (late layout):
+// retry for up to a second, but only while it is still too short, so a
+// reader who starts scrolling is never pulled back.
+function restoreScroll(y) {
+  const entry = shownEntry;
+  const until = performance.now() + 1000;
+  const tooShort = () => document.documentElement.scrollHeight - innerHeight < y - 1;
+  const step = () => {
+    window.scrollTo(0, y);
+    if (tooShort() && performance.now() < until) {
+      requestAnimationFrame(() => { if (shownEntry === entry && tooShort()) step(); });
+    }
+  };
+  step();
+}
+
 async function render() {
   const hash = location.hash.replace(/^#\/?/, '');
+  shownEntry = null;                          // pause recording while the page changes
   route = hash;
   const [path, query] = hash.split('?');
   const [name, arg] = [path.split('/')[0], decodeURIComponent(path.split('/').slice(1).join('/'))];
@@ -1074,7 +1120,11 @@ async function render() {
   view.style.animation = 'none';
   void view.offsetWidth;
   view.style.animation = '';
-  if (name !== 'albums' || !params.toString()) window.scrollTo(0, 0);
+  const id = entryId();
+  const saved = scrolls.get(id);
+  shownEntry = id;
+  if (saved !== undefined) restoreScroll(saved);
+  else if (name !== 'albums' || !params.toString()) window.scrollTo(0, 0);
 }
 
 let searchTimer = null;
