@@ -1,0 +1,13 @@
+{
+  "name": "core-planet",
+  "family": "core",
+  "order": 431,
+  "seed": 54,
+  "params": {
+    "middle": [236, 60, 120],
+    "outside": [52, 34, 120],
+    "second": [255, 164, 96],
+    "ring": 0.13,
+    "radius": 0.54
+  }
+}

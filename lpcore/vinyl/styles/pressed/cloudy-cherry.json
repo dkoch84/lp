@@ -1,0 +1,21 @@
+{
+  "name": "cloudy-cherry",
+  "family": "cloudy",
+  "order": 104,
+  "seed": 15,
+  "params": {
+    "dye": [205, 12, 6],
+    "core": 1.0,
+    "rim": 0.02,
+    "core_radius": 0.88,
+    "core_soft": 0.03,
+    "ragged": 0.3,
+    "clusters": 75,
+    "pellet_density": 0.7,
+    "mist": 0.25,
+    "rimward": 0.95,
+    "smear": 0.7,
+    "wake": 0.9,
+    "wake_width": 1.3
+  }
+}

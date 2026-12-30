@@ -1,0 +1,14 @@
+{
+  "name": "torn-red-black",
+  "family": "torn",
+  "order": 701,
+  "seed": 11,
+  "params": {
+    "light": [206, 30, 34],
+    "dark": [150, 16, 22],
+    "smoke": [40, 4, 6],
+    "darkest": [10, 6, 8],
+    "second": [14, 12, 14],
+    "much": 0.43
+  }
+}

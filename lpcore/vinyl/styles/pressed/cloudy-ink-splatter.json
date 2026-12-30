@@ -1,0 +1,27 @@
+{
+  "name": "cloudy-ink-splatter",
+  "family": "cloudy",
+  "order": 107,
+  "seed": 18,
+  "params": {
+    "dye": [8, 98, 214],
+    "core": 1.0,
+    "rim": 0.02,
+    "core_radius": 0.86,
+    "core_soft": 0.04,
+    "clusters": 40,
+    "mist": 0.2,
+    "rimward": 0.95,
+    "pellet_density": 0.6,
+    "smear": 0.5,
+    "drops": 55,
+    "drop_colors": [
+      [14, 14, 15]
+    ],
+    "drop_size": 0.02,
+    "tail": 0.3,
+    "tail_strength": 1.2,
+    "tail_grain": 0.25,
+    "lean": 0.7
+  }
+}

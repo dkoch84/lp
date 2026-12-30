@@ -90,6 +90,30 @@
     .vfav-btn:active { background: rgba(0, 0, 0, 0.75); }
     .vfav-btn.is-fav { color: #ffcf40; }
 
+    /* Vinyl packs: what is installed, and what can be */
+    #packs-root details { margin-top: 24px; border-top: 1px solid #222; }
+    #packs-root summary { padding: 14px 0; color: #ccc; font-size: 0.95rem; cursor: pointer; }
+    #packs-root summary .pk-count { color: #888; font-size: 0.85rem; margin-left: 8px; }
+    .pk {
+      display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px;
+      padding: 12px 0; border-top: 1px solid #1d1d1d;
+    }
+    .pk-text { flex: 1 1 0; min-width: 0; }
+    .pk-name { font-size: 0.95rem; color: #eee; }
+    .pk-meta, .pk-use { color: #888; font-size: 0.78rem; margin-top: 3px; line-height: 1.4; }
+    .pk-use { color: #c9a860; }
+    .pk-strip { height: 48px; order: 1; }
+    .pk::after { content: ''; flex: 1 0 100%; }         /* the strip goes on its own line */
+    .pk:not(.installed) .pk-strip { opacity: 0.6; }
+    .pk button {
+      min-width: 92px; padding: 10px 14px; border-radius: 8px; border: 1px solid #333;
+      background: #222; color: #ccc; font-size: 0.85rem; cursor: pointer;
+    }
+    .pk:not(.installed) button { background: #2c3b56; border-color: #4a7; color: #bcd6ff; }
+    .pk button:disabled { opacity: 0.5; cursor: default; }
+    #pk-error { color: #e8a0a0; font-size: 0.82rem; padding-bottom: 12px; }
+    #pk-error:empty { display: none; }
+
     /* Favorites / All mode toggle */
     #fav-bar { padding: 14px 20px 0; }
     .fav-toggle { display: flex; gap: 8px; }
@@ -423,6 +447,7 @@
     <div id="scope-note"></div>
   </div>
   <div id="screen-root" class="section"></div>
+  <div id="packs-root" class="section"></div>
   <div id="fav-bar">
     <div class="fav-toggle">
       <button id="fav-all" class="active">All styles</button>
@@ -451,20 +476,17 @@
     let currentStyle = 'random';
     let currentLabel = 'art';
     let options = [];                       // vinyl options (basic/color/fractals)
-    const pools = { mandelbrot: [], nebula: [], munafo: [], color: [] };
+    const KINDS = ['mandelbrot', 'nebula', 'munafo', 'pressed'];     // styles that come in packs
+    const pools = { color: [] };
     let randomPool = [];
 
-    const RANDOM_IDS = ['random', 'color', 'mandelbrot', 'nebula', 'munafo'];
-    const CATS = [
-      ['basic', 'Basic'],
-      ['color', 'Colored'],
-      ['mandelbrot', 'Mandelbrot'],
-      ['nebula', 'Nebula'],
-      ['munafo', 'Munafo Deep-Zoom'],
-    ];
+    const RANDOM_IDS = ['random', 'color', ...KINDS];
+    // The galleries: the built-in vinyls, then one per installed pack.
+    const galleryGroups = () => [['basic', 'Basic'], ['color', 'Colored']]
+      .concat((packState ? packState.packs : []).filter(p => p.installed).map(p => [p.id, p.name]));
     // Categories that can be favorited and hidden in Favorites mode. The Basic
     // category is always shown in full.
-    const FAV_CATS = new Set(['color', 'mandelbrot', 'nebula', 'munafo']);
+    const FAV_CATS = new Set(['color', ...KINDS]);
 
     let vinylFavorites = new Set();       // favorited style ids
     let favMode = localStorage.getItem('lp-vinyl-fav-mode') === '1';
@@ -541,7 +563,7 @@
     // leaves those old year-long entries behind. Bump it only if that happens again.
     function previewUrl(id) {
       let s = id.startsWith('pattern-') ? id.slice('pattern-'.length) : id;
-      for (const pfx of ['mandelbrot-', 'nebula-', 'munafo-']) {
+      for (const pfx of KINDS.map(k => k + '-')) {
         if (s.startsWith(pfx)) return `/api/vinyl/preview/${s.slice(pfx.length)}?r=2`;
       }
       return null;
@@ -567,7 +589,7 @@
     function placeholderFor(id) {
       const icons = {
         random: '🎲', black: '⚫', clear: '⚪', color: '🎨',
-        picture: '🖼', art: '🖼', mandelbrot: '🌀', nebula: '🌌', munafo: '🔮',
+        picture: '🖼', art: '🖼', mandelbrot: '🌀', nebula: '🌌', munafo: '🔮', pressed: '💿',
       };
       return icons[id] || '●';
     }
@@ -840,11 +862,11 @@
 
     function renderGalleries() {
       styleRoot.innerHTML = '';
-      for (const [cat, title] of CATS) {
-        let items = options.filter(o => o.category === cat);
+      for (const [group, title] of galleryGroups()) {
+        let items = options.filter(o => (o.pack || o.category) === group);
         // Favorites mode hides non-favorited color/fractal styles; Basic stays.
-        if (favMode && FAV_CATS.has(cat)) {
-          items = items.filter(o => vinylFavorites.has(o.id));
+        if (favMode) {
+          items = items.filter(o => !FAV_CATS.has(o.category) || vinylFavorites.has(o.id));
         }
         if (!items.length) continue;
         const section = document.createElement('div');
@@ -859,6 +881,107 @@
         styleRoot.appendChild(section);
       }
     }
+
+    // --- Vinyl packs ---
+
+    const packsRoot = document.getElementById('packs-root');
+    let packState = null;
+    let packsOpen = false;
+
+    const mb = (bytes) => `${Math.max(1, Math.round(bytes / 1e6))} MB`;
+    const count = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+
+    // What the saved choices need from a pack, as a phrase, or ''.
+    function packUses(p) {
+      const parts = [];
+      if (p.uses.everywhere) parts.push('the look for all albums');
+      if (p.uses.albums) parts.push(count(p.uses.albums, 'album look', 'album looks'));
+      if (p.uses.starred) parts.push(count(p.uses.starred, 'starred style', 'starred styles'));
+      return parts.join(', ');
+    }
+
+    function renderPacks() {
+      packsRoot.innerHTML = '';
+      if (!packState || !packState.managed) return;      // a git checkout has them all
+      const { packs, installing, progress, error } = packState;
+      const box = document.createElement('details');
+      box.open = packsOpen;
+      box.addEventListener('toggle', () => { packsOpen = box.open; });
+      const summary = document.createElement('summary');
+      summary.textContent = 'Vinyl packs';
+      const n = document.createElement('span');
+      n.className = 'pk-count';
+      n.textContent = `${packs.filter(p => p.installed).length} of ${packs.length} installed`;
+      summary.appendChild(n);
+      box.appendChild(summary);
+
+      const err = document.createElement('div');
+      err.id = 'pk-error'; err.setAttribute('role', 'alert');
+      err.textContent = error || '';
+      box.appendChild(err);
+
+      for (const p of packs) {
+        const row = document.createElement('div');
+        row.className = 'pk' + (p.installed ? ' installed' : '');
+        row.dataset.pack = p.id;
+        const strip = document.createElement('img');
+        strip.className = 'pk-strip'; strip.alt = ''; strip.loading = 'lazy';
+        strip.src = `/packs/${p.id}.png`;
+        const text = document.createElement('div');
+        text.className = 'pk-text';
+        const line = (cls, content) => {
+          const el = document.createElement('div');
+          el.className = cls; el.textContent = content;
+          text.appendChild(el);
+        };
+        line('pk-name', p.name);
+        line('pk-meta', p.description);
+        line('pk-meta', count(p.styles, 'style', 'styles') + (p.size ? `, ${mb(p.size)}` : ''));
+        const uses = packUses(p);
+        if (uses) line('pk-use', (p.installed ? 'In use: ' : 'Waiting for it: ') + uses);
+
+        const b = document.createElement('button');
+        b.disabled = Boolean(installing);
+        if (installing === p.id) {
+          b.textContent = progress.total ? `${Math.floor(progress.done * 100 / progress.total)}%` : 'Installing';
+        } else {
+          b.textContent = p.installed ? 'Remove' : 'Install';
+          b.setAttribute('aria-label', `${b.textContent} ${p.name}`);
+        }
+        b.addEventListener('click', () => changePack(p, uses));
+        row.append(text, b, strip);
+        box.appendChild(row);
+      }
+      packsRoot.appendChild(box);
+    }
+
+    async function changePack(p, uses) {
+      if (p.installed && uses &&
+          !confirm(`Remove ${p.name}? It is in use: ${uses}. Those records will show as black vinyl ` +
+                   'until you install it again.')) return;
+      try {
+        packState = await api(`/api/packs/${p.id}`, { method: p.installed ? 'DELETE' : 'POST' });
+      } catch (e) {
+        await loadPacks();
+        packState.error = `Could not ${p.installed ? 'remove' : 'install'} ${p.name}. Try again.`;
+      }
+      followPacks();
+    }
+
+    // Redraw, and while a pack is downloading keep asking how it is going.
+    async function followPacks() {
+      renderPacks();
+      while (packState.installing) {
+        await new Promise(r => setTimeout(r, 700));
+        try { await loadPacks(); } catch { continue; }
+        renderPacks();
+      }
+      await loadOptions();
+      await loadStyle();
+      renderGalleries();
+    }
+
+    async function loadPacks() { packState = await api('/api/packs'); }
 
     // --- Screen: layout, background and font around the record ---
 
@@ -1208,10 +1331,29 @@
 
     // --- Init ---
 
+    async function loadStyle() {
+      const res = await api('/api/settings/vinyl');
+      currentStyle = res.style;
+      currentStyleEl.textContent = res.missing_pack
+        ? `${res.style} (needs the ${res.missing_pack} pack)` : res.style;
+    }
+
+    async function loadOptions() {
+      const res = await api('/api/settings/vinyl/options');
+      // Drop the 'pattern' duplicates: picture-disc is derived as a role.
+      options = res.options.filter(o => o.category !== 'pattern');
+
+      const byCat = (c) => options.filter(o => o.category === c).map(o => o.id);
+      for (const k of ['color', ...KINDS]) pools[k] = byCat(k);
+      const packed = KINDS.flatMap(k => pools[k]);
+      randomPool = ['black', 'clear', 'picture', ...pools.color, ...packed,
+                    ...packed.map(x => 'pattern-' + x)];
+      // Valid label targets: album art, any color, or any style from a pack.
+      labelPool = ['art', ...pools.color, ...packed];
+    }
+
     async function init() {
-      const [styleRes, optRes, labelRes, brightRes, lastfmRes, labelTextRes, effectsRes, colorsRes, favRes, screenRes] = await Promise.all([
-        api('/api/settings/vinyl'),
-        api('/api/settings/vinyl/options'),
+      const [labelRes, brightRes, lastfmRes, labelTextRes, effectsRes, colorsRes, favRes, screenRes] = await Promise.all([
         api('/api/settings/label'),
         api('/api/settings/brightness'),
         api('/api/settings/lastfm'),
@@ -1220,6 +1362,9 @@
         api('/api/settings/colors'),
         api('/api/settings/vinyl/favorites'),
         api('/api/settings/screen'),
+        loadStyle(),
+        loadOptions(),
+        loadPacks(),
       ]);
       screen = screenRes;
       loadScreenFonts(screen.fonts);
@@ -1229,25 +1374,9 @@
       favOnlyBtn.classList.toggle('active', favMode);
       await refreshScope();
       if (looksState && looksState.album_has_look) setScope('album');
-      currentStyle = styleRes.style;
       currentLabel = labelRes.label;
-      currentStyleEl.textContent = currentStyle;
-
-      // Drop the 'pattern' duplicates — picture-disc is derived as a role.
-      options = optRes.options.filter(o => o.category !== 'pattern');
-
-      const byCat = (c) => options.filter(o => o.category === c).map(o => o.id);
-      pools.mandelbrot = byCat('mandelbrot');
-      pools.nebula = byCat('nebula');
-      pools.munafo = byCat('munafo');
-      pools.color = byCat('color');
-      randomPool = ['black', 'clear', 'picture']
-        .concat(pools.color, pools.mandelbrot, pools.nebula, pools.munafo)
-        .concat(pools.mandelbrot.map(x => 'pattern-' + x),
-                pools.nebula.map(x => 'pattern-' + x),
-                pools.munafo.map(x => 'pattern-' + x));
-      // Valid label targets: album art, any color, or any fractal.
-      labelPool = ['art'].concat(pools.color, pools.mandelbrot, pools.nebula, pools.munafo);
+      renderPacks();
+      if (packState.installing) followPacks();
 
       renderGalleries();
       controlsRoot.appendChild(renderLabelText(labelTextRes));

@@ -224,7 +224,7 @@ def main():
                 grooves_tex = None
 
         # Fixed specular shine (depends only on style type / brightness / size).
-        skey = (style.get('type'), settings.brightness, record_size)
+        skey = (style.get('type'), (style.get('sub') or {}).get('type'), settings.brightness, record_size)
         if skey != shine_key:
             shine_key = skey
             try:

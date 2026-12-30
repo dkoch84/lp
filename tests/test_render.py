@@ -36,6 +36,7 @@ SIZE = 96                           # int, as real callers pass (record_size * S
 _M = MANDELBROT_VARIANTS
 _MAND = [f'mandelbrot-{v[4]}-{v[5]}' for v in _M]
 _NEB = ['nebula-' + v[2] for v in NEBULA_VARIANTS]
+_PRE = ['pressed-' + n for n in ('cloudy-moss', 'splatter-hornet', 'blend-delft', 'core-iris', 'split-tide', 'wisp-smoke', 'torn-bone-black')]
 _MUN = ['munafo-' + v[0] for v in MUNAFO_VARIANTS]
 
 
@@ -55,7 +56,8 @@ def test_every_style_renders():
     # so a few of each exercises the path without rendering all 84 mandelbrots)
     styles = (['random', 'black', 'clear', 'picture']
               + ['color-' + c for c in VINYL_COLORS]
-              + _MAND[:3] + _NEB[:3] + _MUN
+              + _MAND[:3] + _NEB[:3] + _MUN + _PRE
+              + ['pattern-pressed', 'pattern-pressed-core-iris']
               + ['pattern', 'pattern-mandelbrot', 'pattern-nebula', 'pattern-munafo'])
     for style in styles:
         _render(style, 'art')

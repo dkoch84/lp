@@ -1,0 +1,90 @@
+# Maintainer: Daniel Koch <dkoch84@gmail.com>
+# One package per vinyl pack: the images in lpcore/cache/<pack>. lp-core
+# depends on the default ones; the rest are there for whoever wants them.
+pkgbase=lp-vinyl
+pkgname=('lp-vinyl-marbles' 'lp-vinyl-nebula' 'lp-vinyl-clouds' 'lp-vinyl-munafo'
+         'lp-vinyl-mandelbrot' 'lp-vinyl-cloudy' 'lp-vinyl-splatter' 'lp-vinyl-blend'
+         'lp-vinyl-core' 'lp-vinyl-split' 'lp-vinyl-wisp' 'lp-vinyl-torn')
+pkgver=0.r106
+pkgrel=1
+arch=('any')
+url="https://github.com/dkoch84/lp"
+license=('GPL-3.0-or-later')
+options=('!debug' '!strip')
+source=("lp-$pkgver.tar.gz")
+sha256sums=('SKIP')
+
+_pack() {
+    local lib="$pkgdir/usr/lib/lp/lpcore/cache"
+    install -dm755 "$lib"
+    cp -r --no-preserve=mode "$srcdir/lp-$pkgver/lpcore/cache/$1" "$lib/"
+    install -Dm644 "$srcdir/lp-$pkgver/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}
+
+package_lp-vinyl-marbles() {
+    pkgdesc="Marbles vinyl pack for lp-deck and lp-studio"
+    _pack marbles
+}
+
+package_lp-vinyl-nebula() {
+    pkgdesc="Nebula vinyl pack for lp-deck and lp-studio"
+    _pack nebula
+}
+
+package_lp-vinyl-clouds() {
+    pkgdesc="Clouds vinyl pack for lp-deck and lp-studio"
+    _pack clouds
+}
+
+package_lp-vinyl-munafo() {
+    pkgdesc="Deep Zoom vinyl pack for lp-deck and lp-studio"
+    _pack munafo
+}
+
+package_lp-vinyl-mandelbrot() {
+    pkgdesc="Mandelbrot vinyl pack for lp-deck and lp-studio"
+    depends=("lp-core=$pkgver")
+    _pack mandelbrot
+}
+
+package_lp-vinyl-cloudy() {
+    pkgdesc="Cloudy Effect vinyl pack for lp-deck and lp-studio"
+    depends=("lp-core=$pkgver")
+    _pack cloudy
+}
+
+package_lp-vinyl-splatter() {
+    pkgdesc="Splatter vinyl pack for lp-deck and lp-studio"
+    depends=("lp-core=$pkgver")
+    _pack splatter
+}
+
+package_lp-vinyl-blend() {
+    pkgdesc="A-Side B-Side vinyl pack for lp-deck and lp-studio"
+    depends=("lp-core=$pkgver")
+    _pack blend
+}
+
+package_lp-vinyl-core() {
+    pkgdesc="Color in Color vinyl pack for lp-deck and lp-studio"
+    depends=("lp-core=$pkgver")
+    _pack core
+}
+
+package_lp-vinyl-split() {
+    pkgdesc="Split vinyl pack for lp-deck and lp-studio"
+    depends=("lp-core=$pkgver")
+    _pack split
+}
+
+package_lp-vinyl-wisp() {
+    pkgdesc="Smoke and Galaxy vinyl pack for lp-deck and lp-studio"
+    depends=("lp-core=$pkgver")
+    _pack wisp
+}
+
+package_lp-vinyl-torn() {
+    pkgdesc="Two-Color Marbles vinyl pack for lp-deck and lp-studio"
+    depends=("lp-core=$pkgver")
+    _pack torn
+}

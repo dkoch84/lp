@@ -155,6 +155,14 @@ class Looks:
                 self._save()
             return had
 
+    def chosen_styles(self):
+        """The vinyl and label ids in the saved looks: a set for all albums,
+        and a list with one set per album that has its own look."""
+        def ids(look):
+            return {look[k] for k in ('style', 'label') if look.get(k)}
+        with self._lock:
+            return ids(self.global_look), [ids(look) for look in self.album_looks.values()]
+
     def status(self):
         with self._lock:
             return {

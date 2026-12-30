@@ -1,0 +1,14 @@
+{
+  "name": "torn-blue-white",
+  "family": "torn",
+  "order": 703,
+  "seed": 31,
+  "params": {
+    "light": [60, 120, 214],
+    "dark": [34, 82, 170],
+    "smoke": [14, 34, 84],
+    "darkest": [8, 16, 40],
+    "second": [226, 232, 238],
+    "much": 0.45
+  }
+}

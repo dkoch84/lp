@@ -1,0 +1,15 @@
+{
+  "name": "core-kiwi",
+  "family": "core",
+  "order": 432,
+  "seed": 55,
+  "params": {
+    "middle": [240, 240, 196],
+    "outside": [96, 56, 28],
+    "second": [120, 190, 40],
+    "ring": 0.22,
+    "radius": 0.46,
+    "soft": 0.02,
+    "line": 0.25
+  }
+}

@@ -8,8 +8,8 @@ lpcore/        shared by everything; never imports Qt
   player.py      VLC playback, gapless
   library.py     scans Artist/Album folders
   scrobbler.py   Last.fm
-  vinyl/         the record: styles, renderer, effects, prerender
-  cache/         the rendered style images, committed
+  vinyl/         the record: styles, packs, renderer, effects, prerender
+  cache/         the rendered style images, a folder per vinyl pack, committed
 lp/            the kiosk
   display.py     the pygame window
   api.py         the FastAPI server behind the web UI
@@ -17,6 +17,7 @@ lp/            the kiosk
   queue.py       albums queued with Play next
   state.py       favorites and recently played
   update.py      the self-updater (standard library only)
+  packs.py       installs and removes vinyl packs
   release.py     builds the release assets
   video.py       album videos
   shot.py        headless screenshots

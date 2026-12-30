@@ -13,8 +13,10 @@ import pygame.gfxdraw
 from lpcore.vinyl.settings import VinylSettings
 from lpcore.vinyl.catalog import (
     AUTO_DARK_BODY_GROOVE, AUTO_LIGHT_BODY_GROOVE, CLEAR_GROOVE_COLOR, DARK_BG, DECOR_EMOJI,
-    GROOVE_AUTO_LUMA_SPLIT, GROOVE_SHADOW, GROOVE_SHINE, INNER_GROOVE, LABEL_COLORS, LABEL_RADIUS, MUNAFO_GROOVE_COLORS, OUTER_GROOVE, VINYL_BLACK, VINYL_COLORS, VINYL_GROOVE_COLORS, VINYL_LABEL, VINYL_LABEL_DARK)
-from lpcore.vinyl.cache import CACHE_DIR, JULIA_CACHE_DIR, MUNAFO_CACHE_DIR, NEBULA_CACHE_DIR
+    GROOVE_AUTO_LUMA_SPLIT, GROOVE_SHADOW, GROOVE_SHINE, INNER_GROOVE, LABEL_COLORS, LABEL_RADIUS, MUNAFO_GROOVE_COLORS, OUTER_GROOVE, PRESSED_GROOVE_COLOR, VINYL_BLACK, VINYL_COLORS, VINYL_GROOVE_COLORS, VINYL_LABEL, VINYL_LABEL_DARK)
+from lpcore.vinyl import packs
+from lpcore.vinyl.glass import clear_body, light_fans
+from lpcore.vinyl.cache import JULIA_CACHE_DIR
 from lpcore.vinyl.effects import apply_effects
 from lpcore.vinyl.fractals import (
     _pick_vinyl_style, _render_mandelbrot_surface, _render_munafo_surface, _render_nebula_surface)
@@ -59,6 +61,7 @@ class VinylRenderer:
         self._current_vinyl_style = None
         self._current_album_path = None
         self._current_override = None
+        self._current_packs = packs.revision()
         self._pattern_label_cache = {}   # keyed (label_setting, label_r)
         self._julia_label_cache = {}     # keyed (name, label_r)
 
@@ -111,23 +114,18 @@ class VinylRenderer:
         return target
 
     def _get_pattern_label(self, label_setting, label_r):
-        """Render a fractal cache (mandelbrot / nebula / munafo) as a label.
+        """Render the image of a style from a pack as a label.
         `label_setting` is like 'mandelbrot-seahorse-purple', 'nebula-galaxy',
         or 'munafo-deep5_v1'. Returns a circular RGBA surface or None."""
-        key = (label_setting, label_r)
+        key = (label_setting, label_r, packs.revision())
         cached = getattr(self, '_pattern_label_cache', {})
         if key in cached:
             return cached[key]
 
-        if label_setting.startswith('mandelbrot-'):
-            path = os.path.join(CACHE_DIR, f'{label_setting[len("mandelbrot-"):]}.png')
-        elif label_setting.startswith('nebula-'):
-            path = os.path.join(NEBULA_CACHE_DIR, f'{label_setting[len("nebula-"):]}.png')
-        elif label_setting.startswith('munafo-'):
-            path = os.path.join(MUNAFO_CACHE_DIR, f'{label_setting[len("munafo-"):]}.png')
-        else:
+        style = packs.find(label_setting)
+        if style is None:
             return None
-
+        path = packs.image_path(*style)
         if not os.path.isfile(path):
             return None
         try:
@@ -304,10 +302,9 @@ class VinylRenderer:
     def get_vinyl_style(self, album_path):
         """Get or compute vinyl style for current album."""
         override = self.settings.style
-        cache_key = (album_path, override)
-        if cache_key != (self._current_album_path, getattr(self, '_current_override', None)):
-            self._current_album_path = album_path
-            self._current_override = override
+        cache_key = (album_path, override, packs.revision())
+        if cache_key != (self._current_album_path, self._current_override, self._current_packs):
+            self._current_album_path, self._current_override, self._current_packs = cache_key
             self._current_vinyl_style = _pick_vinyl_style(album_path, override) if album_path else None
         return self._current_vinyl_style
 
@@ -344,6 +341,8 @@ class VinylRenderer:
         elif style_type == 'munafo':
             variant = style['variant']
             self._draw_munafo_vinyl(surf, size, center, variant)
+        elif style_type == 'pressed':
+            self._draw_pressed_vinyl(surf, size, center, style['variant'])
         elif style_type == 'pattern':
             # Pattern picture-disc: fractal as the full disc body, no label.
             sub = style.get('sub') or {}
@@ -354,6 +353,8 @@ class VinylRenderer:
                 self._draw_nebula_vinyl(surf, size, center, sub['variant'])
             elif sub_type == 'munafo':
                 self._draw_munafo_vinyl(surf, size, center, sub['variant'])
+            elif sub_type == 'pressed':
+                self._draw_pressed_vinyl(surf, size, center, sub['variant'])
             else:
                 self._draw_black_vinyl(surf, size, center)
         else:
@@ -409,7 +410,8 @@ class VinylRenderer:
                     label_accent = VINYL_LABEL_DARK
             elif (label_setting.startswith('mandelbrot-')
                   or label_setting.startswith('nebula-')
-                  or label_setting.startswith('munafo-')):
+                  or label_setting.startswith('munafo-')
+                  or label_setting.startswith('pressed-')):
                 fl = self._get_pattern_label(label_setting, label_r)
                 if fl:
                     surf.blit(fl, (size - label_r, size - label_r))
@@ -507,9 +509,14 @@ class VinylRenderer:
                 cfg_name = variant[0] if variant else None
                 overlay_c = MUNAFO_GROOVE_COLORS.get(cfg_name, (0, 0, 0, 30))
                 blend_mode = 'add' if overlay_c[0] > 128 else 'blend'
+            elif sub_type == 'pressed':
+                overlay_c = PRESSED_GROOVE_COLOR
             else:
                 overlay_c = (255, 255, 255, 45)
                 blend_mode = 'add'
+        elif style_type == 'pressed':
+            # A light haze would turn its clear vinyl white.
+            overlay_c = PRESSED_GROOVE_COLOR
         elif style_type in ('mandelbrot', 'nebula', 'picture'):
             overlay_c = (255, 255, 255, 45)
             blend_mode = 'add'
@@ -551,21 +558,20 @@ class VinylRenderer:
         streak_halo_alpha = 0.10,
     )
 
-    # Per-style streak overrides for the shared shine overlay. Currently empty —
-    # clear vinyl owns its specular streak inside _draw_clear_vinyl so the light
-    # rotates with the disc and reads as "from within", and every other style is
-    # happy with _SHINE_PARAMS.
+    # Per-style streak overrides for the shared shine overlay. Currently
+    # empty: every style with a streak is happy with _SHINE_PARAMS.
     _SHINE_OVERRIDES_BY_TYPE = {}
 
     # Per-style gloss: vinyl is glossy across the board, but album-art /
-    # fractal faces get a lighter touch so detail isn't blown out. Clear is 0
-    # because its streak is drawn inside the rotating disc body (see
-    # _draw_clear_vinyl), not as a screen-fixed reflection.
+    # fractal faces get a lighter touch so detail isn't blown out.
     _GLOSS_BY_TYPE = {
-        'clear': 0.0, 'color': 0.95, 'black': 0.7,
+        'color': 0.95, 'black': 0.7,
         'mandelbrot': 0.7, 'nebula': 0.7, 'munafo': 0.7,
         'picture': 0.55, 'pattern': 0.65,
     }
+
+    # Records you can see through take the light as fans instead (glass.py).
+    _FANS_BY_TYPE = {'clear': 1.0, 'pressed': 0.75}
 
     def build_shine_overlay(self, size, style):
         """Build the fixed specular shine overlay (white RGBA, additive blend).
@@ -573,6 +579,10 @@ class VinylRenderer:
         Returns a surface to draw at angle=0 over the spinning record.
         """
         style_type = (style or {}).get('type', 'black')
+        kind = style['sub']['type'] if style_type == 'pattern' and style.get('sub') else style_type
+        if kind in self._FANS_BY_TYPE:
+            return light_fans(size, self._FANS_BY_TYPE[kind] * self.settings.brightness / 100,
+                              label=style_type != 'pattern')
         p = {**self._SHINE_PARAMS, **self._SHINE_OVERRIDES_BY_TYPE.get(style_type, {})}
         gloss = self._GLOSS_BY_TYPE.get(style_type, 0.7)
         d = size * 2
@@ -700,144 +710,10 @@ class VinylRenderer:
         overlay = pygame.image.frombuffer(rgba.tobytes(), (d, d), 'RGBA').copy()
         surf.blit(overlay, (0, 0), special_flags=pygame.BLEND_ALPHA_SDL2)
 
-    # Tunable knobs for the clear-vinyl look. Each parameter is independent
-    # so we can dial them one at a time.
-    _CLEAR_PARAMS = dict(
-        # --- Platter / disc body. We can't lighten the player UI bg, so
-        # the disc itself carries the silver/white weight. Near-opaque
-        # silver so it reads as "clear vinyl on a light surface" against
-        # any background.
-        platter_color        = (210, 215, 220),  # silver-white
-        platter_alpha        = 0.92,
-        body_alpha           = 0.03,
-        # --- Specular streak (vertical window-reflection column).
-        # SOFT and WIDE — reference shows a broad luminous column, not a
-        # hard narrow band.
-        streak_x_frac        = -0.05,
-        streak_angle_deg     = -4.0,
-        streak_core_width    = 0.13,   # broad bright core
-        streak_core_alpha    = 0.45,   # lower since base is already bright
-        streak_halo_width    = 0.45,   # very wide soft halo
-        streak_halo_alpha    = 0.35,
-        streak_top_fade      = 0.0,
-        # --- Concentric groove striations across the disc face ---
-        striation_alpha      = 0.30,
-        striation_freq       = 0.45,
-        # --- Rainbow refraction (more visible now that platter is bright) ---
-        rainbow_strength     = 0.80,
-        # --- Rim ---
-        rim_alpha            = 0.55,
-        rim_width_px         = 2.5,
-    )
-
-    def _draw_clear_vinyl(self, surf, size, center, **overrides):
-        """Draw a clear-vinyl base disc with platter + shimmer.
-
-        Layers (back-to-front):
-          1. Silver platter — gives the disc weight against the dark UI
-             background so the clear vinyl reads as "sitting on a
-             turntable" rather than "ghost".
-          2. Body — slight overall brightness on top of the platter.
-          3. Specular streak — bright Gaussian CORE + wider HALO, slightly
-             tilted, fading top-to-bottom (light from above). Clear vinyl
-             intentionally bakes its streak into the rotating disc body
-             (rather than the screen-fixed shine overlay used by every other
-             style) — this combined-pass look is what gives it its glow.
-          4. Groove shimmer — subtle concentric brighter bands in the
-             music zone where light catches groove ridges.
-          5. Rim — bright edge highlight.
-
-        Pass keyword overrides to tweak per-call:
-            self._draw_clear_vinyl(surf, size, center, streak_core_alpha=0.9)
-        """
-        p = {**self._CLEAR_PARAMS, **overrides}
-
-        d = size * 2
-        cx, cy = d // 2, d // 2
-
-        py, px = np.mgrid[0:d, 0:d].astype(np.float32)
-        dx = px - cx
-        dy = py - cy
-        r = np.sqrt(dx * dx + dy * dy)
-        in_disc = np.clip(size - r + 0.5, 0.0, 1.0)
-
-        # 1+2. Platter (silver base) + faint body on top, as a single layer.
-        platter_a = in_disc * p['platter_alpha']
-        body_a = in_disc * p['body_alpha']
-
-        pc = np.array(p['platter_color'], dtype=np.float32)
-
-        # 3. Streak (rotated)
-        ang = np.deg2rad(p['streak_angle_deg'])
-        u = (dx - size * p['streak_x_frac']) * np.cos(ang) - dy * np.sin(ang)
-        core_sigma = size * p['streak_core_width']
-        halo_sigma = size * p['streak_halo_width']
-        core = np.exp(-(u / core_sigma) ** 2) * p['streak_core_alpha']
-        halo = np.exp(-(u / halo_sigma) ** 2) * p['streak_halo_alpha']
-        vfade = np.clip((size - dy) / (2 * size), 0.0, 1.0) ** p['streak_top_fade']
-        streak = (core + halo) * vfade * in_disc
-
-        # 4. Concentric groove striations — visible across the whole disc
-        # face (not just the music zone), modulating sinusoidally on r.
-        # Strongest in the mid-radius where light has the most surface area
-        # to catch, falling off near center and edge.
-        radial_env = np.clip(in_disc, 0.0, 1.0) * np.clip(r / size, 0.0, 1.0)
-        striations = (0.5 + 0.5 * np.sin(r * p['striation_freq'])) * radial_env * p['striation_alpha']
-
-        # 5. Rim
-        rim = np.clip(1.0 - np.abs(r - (size - 1.5)) / p['rim_width_px'],
-                      0.0, 1.0) * p['rim_alpha']
-
-        white_a = np.clip(body_a + streak + striations + rim, 0.0, 1.0)
-
-        # --- Rainbow refraction tints ---
-        # Where light catches the grooves it doesn't read as pure white —
-        # plastic refracts wavelengths slightly differently, giving an
-        # iridescent shimmer. We modulate a HSV hue with r and apply it
-        # at low saturation, scaled to the striation strength so it only
-        # shows where light is actually catching.
-        hue = (r * p['striation_freq'] * 0.10) % 1.0
-        # HSV → RGB with low saturation. Cheap inline conversion:
-        i = (hue * 6.0).astype(np.int32) % 6
-        f = hue * 6.0 - (hue * 6.0).astype(np.int32)
-        # Saturated rainbow channels (sat=1, val=1).
-        rb_r = np.where(i == 0, 1.0,
-              np.where(i == 1, 1 - f,
-              np.where(i == 2, 0.0,
-              np.where(i == 3, 0.0,
-              np.where(i == 4, f, 1.0)))))
-        rb_g = np.where(i == 0, f,
-              np.where(i == 1, 1.0,
-              np.where(i == 2, 1.0,
-              np.where(i == 3, 1 - f,
-              np.where(i == 4, 0.0, 0.0)))))
-        rb_b = np.where(i == 0, 0.0,
-              np.where(i == 1, 0.0,
-              np.where(i == 2, f,
-              np.where(i == 3, 1.0,
-              np.where(i == 4, 1.0, 1 - f)))))
-        # Iridescence weight — only where the striations are catching light.
-        irid_w = striations * p['rainbow_strength']
-        # Mix the rainbow color into the white-highlight color.
-        hi_r = 255.0 * (1 - irid_w) + (rb_r * 255.0) * irid_w
-        hi_g = 255.0 * (1 - irid_w) + (rb_g * 255.0) * irid_w
-        hi_b = 255.0 * (1 - irid_w) + (rb_b * 255.0) * irid_w
-
-        # Composite — platter base lightened toward (white/iridescent) by
-        # the white_a alpha.
-        r_arr = pc[0] * (1.0 - white_a) + hi_r * white_a
-        g_arr = pc[1] * (1.0 - white_a) + hi_g * white_a
-        b_arr = pc[2] * (1.0 - white_a) + hi_b * white_a
-        alpha = np.maximum(platter_a, white_a) * 255.0
-
-        rgba = np.empty((d, d, 4), dtype=np.uint8)
-        rgba[..., 0] = np.clip(r_arr, 0, 255).astype(np.uint8)
-        rgba[..., 1] = np.clip(g_arr, 0, 255).astype(np.uint8)
-        rgba[..., 2] = np.clip(b_arr, 0, 255).astype(np.uint8)
-        rgba[..., 3] = np.clip(alpha, 0, 255).astype(np.uint8)
-
-        overlay = pygame.image.frombuffer(rgba.tobytes(), (d, d), 'RGBA').copy()
-        surf.blit(overlay, (0, 0), special_flags=pygame.BLEND_ALPHA_SDL2)
+    def _draw_clear_vinyl(self, surf, size, center):
+        """Clear vinyl, which the screen shows through (lpcore/vinyl/glass.py).
+        Its light is in build_shine_overlay, so that it does not turn."""
+        surf.blit(clear_body(size), (0, 0))
 
     @staticmethod
     def _blit_disc_fill(surf, size, img):
@@ -870,9 +746,7 @@ class VinylRenderer:
 
     def _draw_mandelbrot_vinyl(self, surf, size, center, variant):
         """Draw a vinyl with a Mandelbrot set pattern. Uses pre-rendered cache if available."""
-        name = variant[4]
-        color = variant[5]
-        cache_path = os.path.join(CACHE_DIR, f'{name}-{color}.png')
+        cache_path = packs.image_path('mandelbrot', variant)
 
         if os.path.isfile(cache_path):
             img = pygame.image.load(cache_path)
@@ -885,8 +759,7 @@ class VinylRenderer:
         """Draw a vinyl with a Munafo deep-zoom pattern. Uses the 1600x1600
         pre-rendered cache; falls back to downsampling the 9000x9000 gold
         archive on the fly if the cache is missing (slow first frame)."""
-        config_name = variant[0]
-        cache_path = os.path.join(MUNAFO_CACHE_DIR, f'{config_name}.png')
+        cache_path = packs.image_path('munafo', variant)
 
         if os.path.isfile(cache_path):
             img = pygame.image.load(cache_path)
@@ -895,10 +768,18 @@ class VinylRenderer:
 
         self._blit_disc_fill(surf, size, img)
 
+    def _draw_pressed_vinyl(self, surf, size, center, variant):
+        """Draw a pressed-vinyl style from its image. They are rendered on a GPU,
+        so with no image there is nothing to fall back on but black."""
+        cache_path = packs.image_path('pressed', variant)
+        if os.path.isfile(cache_path):
+            self._blit_disc_fill(surf, size, pygame.image.load(cache_path))
+        else:
+            self._draw_black_vinyl(surf, size, center)
+
     def _draw_nebula_vinyl(self, surf, size, center, variant):
         """Draw a vinyl with a nebula pattern. Uses pre-rendered cache if available."""
-        name = variant[2]
-        cache_path = os.path.join(NEBULA_CACHE_DIR, f'{name}.png')
+        cache_path = packs.image_path('nebula', variant)
 
         if os.path.isfile(cache_path):
             img = pygame.image.load(cache_path)

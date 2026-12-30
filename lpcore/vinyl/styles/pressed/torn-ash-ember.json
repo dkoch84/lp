@@ -1,0 +1,14 @@
+{
+  "name": "torn-ash-ember",
+  "family": "torn",
+  "order": 709,
+  "seed": 95,
+  "params": {
+    "light": [120, 118, 122],
+    "dark": [84, 82, 88],
+    "smoke": [30, 28, 32],
+    "darkest": [12, 10, 12],
+    "second": [214, 70, 24],
+    "much": 0.43
+  }
+}

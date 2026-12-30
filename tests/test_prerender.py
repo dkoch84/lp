@@ -22,15 +22,14 @@ import pygame
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from lpcore.vinyl import prerender
+from lpcore.vinyl import cache as vinyl_cache, prerender
 
 
 @pytest.fixture
 def cache(tmp_path, monkeypatch):
     pygame.init()
     mandel, nebula = tmp_path / "mandelbrot", tmp_path / "nebula"
-    monkeypatch.setattr(prerender, "CACHE_DIR", str(mandel))
-    monkeypatch.setattr(prerender, "NEBULA_CACHE_DIR", str(nebula))
+    monkeypatch.setattr(vinyl_cache, "CACHE_ROOT", str(tmp_path))
     rendered = []
 
     def stub(variant, size):
@@ -42,6 +41,7 @@ def cache(tmp_path, monkeypatch):
     monkeypatch.setattr(prerender, "MANDELBROT_VARIANTS", [(0, 0, 1, 10, "zoom", "purple")])
     monkeypatch.setattr(prerender, "NEBULA_VARIANTS", [(1, None, "teal-marble", 1.0, 5, 6),
                                                        (2, None, "marble", 1.0, 6, 7)])
+    monkeypatch.setattr(prerender, "PRESSED_VARIANTS", [])
     return mandel, nebula, rendered
 
 

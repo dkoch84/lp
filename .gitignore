@@ -10,7 +10,7 @@ config.yml
 dev_out/
 test_records/
 lp/cache/
-# The rendered vinyl styles (lpcore/cache/<family>/*.png plus each family's
+# The rendered vinyl styles (lpcore/cache/<pack>/*.png plus each pack's
 # .keys.json) ARE committed: they are what was looked at and shipped, and the
 # release workflow packs them as-is rather than rendering (`make prerender`
 # re-renders only a style whose parameters or renderer changed, and CI fails

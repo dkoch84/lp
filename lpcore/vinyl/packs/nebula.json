@@ -1,0 +1,14 @@
+{
+  "id": "nebula",
+  "name": "Nebula",
+  "family": "nebula",
+  "default": true,
+  "order": 2,
+  "description": "Galaxies, molten metal, oil spills and other swirls.",
+  "preview": [
+    "galaxy",
+    "molten",
+    "oil-spill",
+    "absinthe"
+  ]
+}

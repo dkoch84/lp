@@ -1,0 +1,12 @@
+{
+  "name": "blend-ember",
+  "family": "blend",
+  "order": 322,
+  "seed": 43,
+  "params": {
+    "middle": [20, 14, 14],
+    "ring": [246, 120, 14],
+    "outside": [150, 14, 10],
+    "radius": 0.42
+  }
+}

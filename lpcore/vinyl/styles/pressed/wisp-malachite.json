@@ -1,0 +1,15 @@
+{
+  "name": "wisp-malachite",
+  "family": "wisp",
+  "order": 655,
+  "seed": 88,
+  "params": {
+    "ink": [2, 50, 36],
+    "vinyl": [40, 190, 130],
+    "veils": 0.4,
+    "bands": 1.1,
+    "threads": 0.4,
+    "around": 0.5,
+    "scale": 2.0
+  }
+}

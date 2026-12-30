@@ -1,0 +1,16 @@
+{
+  "name": "wisp-red-giant",
+  "family": "wisp",
+  "order": 651,
+  "seed": 84,
+  "params": {
+    "ink": [16, 2, 6],
+    "vinyl": [226, 8, 20],
+    "veils": 0.5,
+    "threads": 0.15,
+    "bands": 1.0,
+    "around": 0.8,
+    "rim": 0.6,
+    "scale": 1.8
+  }
+}

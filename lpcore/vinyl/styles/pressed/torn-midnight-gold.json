@@ -1,0 +1,14 @@
+{
+  "name": "torn-midnight-gold",
+  "family": "torn",
+  "order": 712,
+  "seed": 70,
+  "params": {
+    "light": [38, 48, 104],
+    "dark": [24, 30, 72],
+    "smoke": [8, 10, 30],
+    "darkest": [4, 6, 16],
+    "second": [210, 160, 62],
+    "much": 0.41
+  }
+}

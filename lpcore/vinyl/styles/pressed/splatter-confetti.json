@@ -1,0 +1,16 @@
+{
+  "name": "splatter-confetti",
+  "family": "splatter",
+  "order": 216,
+  "seed": 35,
+  "params": {
+    "vinyl": "clear",
+    "drops": 210,
+    "drop_colors": [
+      [238, 52, 120],
+      [20, 150, 220],
+      [250, 190, 20]
+    ],
+    "tail_grain": 0.35
+  }
+}

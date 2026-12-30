@@ -1,0 +1,15 @@
+{
+  "name": "cloudy-honey",
+  "family": "cloudy",
+  "order": 110,
+  "seed": 21,
+  "params": {
+    "dye": [190, 98, 6],
+    "clear": [255, 246, 222, 1],
+    "core": 1.15,
+    "rim": 0.7,
+    "clusters": 90,
+    "pellet_density": 0.9,
+    "wake": 0.88
+  }
+}

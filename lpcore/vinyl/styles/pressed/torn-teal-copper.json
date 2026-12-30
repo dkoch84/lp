@@ -1,0 +1,14 @@
+{
+  "name": "torn-teal-copper",
+  "family": "torn",
+  "order": 707,
+  "seed": 74,
+  "params": {
+    "light": [40, 150, 150],
+    "dark": [22, 108, 112],
+    "smoke": [8, 44, 48],
+    "darkest": [6, 20, 24],
+    "second": [204, 112, 62],
+    "much": 0.41
+  }
+}

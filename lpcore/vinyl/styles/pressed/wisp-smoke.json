@@ -1,0 +1,13 @@
+{
+  "name": "wisp-smoke",
+  "family": "wisp",
+  "order": 648,
+  "seed": 81,
+  "params": {
+    "ink": [20, 20, 24],
+    "veils": 0.5,
+    "threads": 0.7,
+    "knots": 0.5,
+    "vinyl": [208, 212, 214, 0.4]
+  }
+}

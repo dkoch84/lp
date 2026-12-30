@@ -1,0 +1,14 @@
+{
+  "id": "wisp",
+  "name": "Smoke and Galaxy",
+  "family": "wisp",
+  "default": false,
+  "order": 15,
+  "description": "Dark vinyl stirred through clear.",
+  "preview": [
+    "wisp-smoke",
+    "wisp-red-giant",
+    "wisp-hazard",
+    "wisp-deep-space"
+  ]
+}

@@ -1,10 +1,12 @@
 # Arch packages
 
-Three packages built from one snapshot of this repo:
+The packages, all built from one snapshot of this repo:
 
 | Package | Installs |
 |---|---|
-| `lp-core` | `lpcore` and its pre-rendered vinyl images, plus pygame-ce and python-vlc (not in the Arch repos) under `/usr/lib/lp/vendor` |
+| `lp-core` | `lpcore`, plus pygame-ce and python-vlc (not in the Arch repos) under `/usr/lib/lp/vendor` |
+| `lp-vinyl-marbles`, `-nebula`, `-clouds`, `-munafo` | the default vinyl packs, which `lp-core` depends on |
+| `lp-vinyl-mandelbrot`, `-cloudy`, `-splatter`, `-blend`, `-core`, `-split`, `-wisp`, `-torn` | the optional packs: `pacman -S lp-vinyl-cloudy`, then restart lp-deck |
 | `lp-deck` | the desktop player: `/usr/bin/lp-deck`, a desktop entry and icon |
 | `lp-studio` | the vinyl-style editor: `/usr/bin/lp-studio`, a desktop entry and icon |
 
@@ -20,7 +22,7 @@ make package ARGS=--bump-rel       # rebuild the same commit under a new pkgrel
 make package ARGS="--repo DIR"     # publish into the pacman repo directory DIR
 ```
 
-`pkgver` is `0.r<commit count>` and is written into all three PKGBUILDs, since
+`pkgver` is `0.r<commit count>` and is written into every PKGBUILD, since
 `lp-deck` and `lp-studio` depend on the matching `lp-core`. The source is a
 snapshot of the working tree (`git stash create` plus `git archive`), so
 uncommitted changes ship and untracked files do not. The build fetches the two

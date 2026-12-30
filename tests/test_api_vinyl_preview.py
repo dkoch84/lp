@@ -30,7 +30,7 @@ VINYL_HTML = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file
 def rig(tmp_path, monkeypatch):
     nebula = tmp_path / 'nebula'
     nebula.mkdir()
-    monkeypatch.setattr(cache, 'NEBULA_CACHE_DIR', str(nebula))
+    monkeypatch.setattr(cache, 'CACHE_ROOT', str(tmp_path))
     image = nebula / 'test-marble.png'
     image.write_bytes(b'old picture')
     return TestClient(create_app(_Player(), _Library(), '/nonexistent')), image

@@ -12,7 +12,9 @@ A file holds::
 
 ``family`` picks how ``params`` is read: ``smoke`` (the layered-smoke renderer's
 SMOKE_LAYER_PARAMS keys), ``clouds`` (cloud, sky, saturation) or ``nebula``
-(the _nebula_palette arguments plus saturation, warp, arm). ``order`` keeps the
+(the _nebula_palette arguments plus saturation, warp, arm). The pressed-vinyl styles are the same kind of file in
+``styles/pressed/``; their families are the effects in lpcore/vinyl/pressed.py.
+``order`` keeps the
 catalog order stable, which matters because an album without a chosen style
 picks one by position. ``studio`` holds lp-studio's own hints (whether the
 colour ramp was linked, say) and never affects a render.
@@ -24,7 +26,9 @@ import os
 import re
 
 STYLES_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'styles')
-FAMILIES = ('smoke', 'clouds', 'nebula')
+NEBULA_FAMILIES = ('smoke', 'clouds', 'nebula')
+PRESSED_FAMILIES = ('cloudy', 'splatter', 'blend', 'core', 'split', 'wisp', 'torn')     # lpcore.vinyl.pressed
+FAMILIES = NEBULA_FAMILIES + PRESSED_FAMILIES
 _NAME = re.compile(r'^[a-z0-9]+(?:-[a-z0-9]+)*$')
 _REQUIRED = ('name', 'family', 'order', 'seed', 'params')
 

@@ -22,9 +22,8 @@ from PySide6.QtQml import QQmlApplicationEngine, qmlRegisterType
 from PySide6.QtQuick import QQuickImageProvider
 from PySide6.QtQuickControls2 import QQuickStyle
 
-from lpcore.vinyl.catalog import (LABEL_COLORS, MANDELBROT_VARIANTS,
-                                  MUNAFO_VARIANTS, VINYL_COLORS)
-from lpcore.vinyl.fractals import NEBULA_VARIANTS
+from lpcore.vinyl import packs
+from lpcore.vinyl.catalog import LABEL_COLORS, VINYL_COLORS
 from lpcore.vinyl.settings import VinylSettings
 from lpcore import lyrics as lyrics_mod
 from lpcore.tracks import is_audio, natural_key
@@ -967,30 +966,26 @@ class Controller(QObject):
 
     @Property("QVariantList", constant=True)
     def vinylCatalog(self):
-        """The full vinyl style catalog, grouped into sections — mirrors lp's web
-        picker. Values are real `_pick_vinyl_style` overrides."""
+        """The vinyl styles that can be picked, in sections: the built-in ones,
+        then each installed vinyl pack, like lp's web picker. Values are real
+        `_pick_vinyl_style` overrides."""
         def _items(pairs):
             return [{"value": v, "label": lbl} for v, lbl in pairs]
 
+        kinds = {"mandelbrot": "Random Mandelbrot", "nebula": "Random Nebula",
+                 "munafo": "Random Munafo", "pressed": "Random Pressing"}
         basic = [("random", "Random"), ("black", "Black"), ("clear", "Clear"),
-                 ("picture", "Album Art"), ("color", "Random Colour"),
-                 ("mandelbrot", "Random Mandelbrot"), ("nebula", "Random Nebula"),
-                 ("munafo", "Random Munafo")]
+                 ("picture", "Album Art"), ("color", "Random Colour")]
+        basic += [(k, title) for k, title in kinds.items() if packs.variants(k)]
         colours = [(f"color-{n}", n.replace("-", " ").title()) for n in VINYL_COLORS]
-        mandelbrot = [(f"mandelbrot-{v[4]}-{v[5]}",
-                       v[4].replace("-", " ").title() + " " + v[5].title())
-                      for v in MANDELBROT_VARIANTS]
-        nebula = [(f"nebula-{v[2]}", v[2].replace("-", " ").title())
-                  for v in NEBULA_VARIANTS]
-        munafo = [(f"munafo-{v[0]}", v[2] if len(v) > 2 else v[0])
-                  for v in MUNAFO_VARIANTS]
-        return [
-            {"title": "Basic", "items": _items(basic)},
-            {"title": "Coloured", "items": _items(colours)},
-            {"title": "Mandelbrot", "items": _items(mandelbrot)},
-            {"title": "Nebula", "items": _items(nebula)},
-            {"title": "Munafo Deep-Zoom", "items": _items(munafo)},
-        ]
+        sections = [{"title": "Basic", "items": _items(basic)},
+                    {"title": "Coloured", "items": _items(colours)}]
+        styles = packs.style_options()
+        for pack in packs.definitions():
+            items = [(o["id"], o["label"]) for o in styles if o["pack"] == pack["id"]]
+            if items:
+                sections.append({"title": pack["name"], "items": _items(items)})
+        return sections
 
     @Property("QVariantList", constant=True)
     def vinylLabels(self):

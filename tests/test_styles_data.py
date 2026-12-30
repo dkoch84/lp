@@ -22,7 +22,7 @@ import pygame
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from lpcore.vinyl import fractals, prerender, styles
-from lpcore.vinyl.cache import NEBULA_CACHE_DIR
+from lpcore.vinyl import packs
 
 
 def _entry(name='test-marble', order=1, family='smoke', **params):
@@ -101,9 +101,9 @@ def test_shipped_smoke_styles_are_layers_variants_with_tuples():
 
 
 def test_cached_images_are_current_for_shipped_styles():
-    keys = prerender.load_keys(NEBULA_CACHE_DIR)
     for v in fractals.NEBULA_VARIANTS:
         if v[2] in styles.names():
+            keys = prerender.load_keys(packs.folder(packs.pack_of('nebula', v)))
             assert keys.get(v[2]) == prerender.style_key(fractals._render_nebula_surface, v), v[2]
 
 

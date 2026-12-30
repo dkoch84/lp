@@ -1,0 +1,12 @@
+{
+  "name": "blend-mint-chip",
+  "family": "blend",
+  "order": 325,
+  "seed": 46,
+  "params": {
+    "middle": [44, 28, 22],
+    "ring": [168, 232, 204],
+    "outside": [66, 42, 32],
+    "speckle": 0.8
+  }
+}

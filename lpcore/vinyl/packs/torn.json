@@ -1,0 +1,14 @@
+{
+  "id": "torn",
+  "name": "Two-Color Marbles",
+  "family": "torn",
+  "default": false,
+  "order": 16,
+  "description": "One color torn through another, under thin smoke.",
+  "preview": [
+    "torn-bone-black",
+    "torn-orange-black",
+    "torn-blue-white",
+    "torn-blood-bone"
+  ]
+}

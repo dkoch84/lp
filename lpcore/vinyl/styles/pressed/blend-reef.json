@@ -1,0 +1,15 @@
+{
+  "name": "blend-reef",
+  "family": "blend",
+  "order": 321,
+  "seed": 42,
+  "params": {
+    "middle": [8, 84, 238],
+    "ring": [80, 206, 168],
+    "outside": [96, 92, 50],
+    "radius": 0.6,
+    "ring_edge": 0.8,
+    "speckle": 0.9,
+    "soft": 0.14
+  }
+}

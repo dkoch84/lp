@@ -10,15 +10,19 @@ or retuning a style, and commit the result:
     make prerender ONLY=teal-marble # one style, whether cached or not
     make prerender FORCE=1          # every style again (slow)
     python -m lpcore.vinyl.prerender --check   # exit 1 if any is stale (CI)
+    make pack-previews              # the small strips the web UI shows per pack
 
 "Out of date" is decided per style, not per file: every rendered image is
-recorded in ``<family>/.keys.json`` with a key derived from the style's
+recorded in ``<pack>/.keys.json`` with a key derived from the style's
 parameter tuple and the source of the renderer code that tuple reaches (the
 render entry point and every module function or constant it references,
 transitively). Retune teal-marble's parameters and only teal-marble renders
 again; touch the smoke renderer itself and the nebula family does. This is
 what lets the release workflow verify, in seconds, that the committed images
 match the committed code, instead of rendering anything itself.
+
+The pressed-vinyl styles are drawn on a GPU (lpcore/vinyl/pressed.py), which
+needs requirements-render.txt; --check does not.
 
 Munafo images come from fractals.prerender_all() and are committed to git.
 """
@@ -35,9 +39,10 @@ os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
 
 import pygame
 
-from lpcore.vinyl.cache import CACHE_DIR, NEBULA_CACHE_DIR
+from lpcore.vinyl import packs, pressed
 from lpcore.vinyl.catalog import MANDELBROT_VARIANTS, PRERENDER_SIZE
 from lpcore.vinyl.fractals import NEBULA_VARIANTS, _render_mandelbrot_surface, _render_nebula_surface
+from lpcore.vinyl.pressed import PRESSED_VARIANTS
 
 KEYS_FILE = '.keys.json'
 
@@ -48,9 +53,11 @@ _FINGERPRINT_IGNORE = {'_FIELD_CACHE_BYTES', '_FIELD_CACHE_LIMIT'}
 
 def _jobs():
     for v in MANDELBROT_VARIANTS:
-        yield f"{v[4]}-{v[5]}", os.path.join(CACHE_DIR, f"{v[4]}-{v[5]}.png"), _render_mandelbrot_surface, v
+        yield f"{v[4]}-{v[5]}", packs.image_path('mandelbrot', v), _render_mandelbrot_surface, v
     for v in NEBULA_VARIANTS:
-        yield v[2], os.path.join(NEBULA_CACHE_DIR, f"{v[2]}.png"), _render_nebula_surface, v
+        yield v[2], packs.image_path('nebula', v), _render_nebula_surface, v
+    for v in PRESSED_VARIANTS:
+        yield v[0], packs.image_path('pressed', v), pressed.render_surface, v
 
 
 # --- style keys --------------------------------------------------------------------
@@ -96,6 +103,8 @@ def renderer_fingerprint(fn, _seen=None):
 
 def style_key(render, variant, size=PRERENDER_SIZE):
     """What a cached image was rendered from; equal keys mean an identical image."""
+    if render is pressed.render_surface:        # drawn by shaders, which are not Python source
+        return hashlib.sha256(f'{size}|{pressed.fingerprint(variant)}'.encode()).hexdigest()
     text = f'{size}|{_stable(variant)}|{renderer_fingerprint(render)}'
     return hashlib.sha256(text.encode()).hexdigest()
 
@@ -150,6 +159,24 @@ def _save(surf, path):
     os.replace(tmp, path)
 
 
+PREVIEW_DISC = 120      # px across, per disc
+
+
+def write_previews(out_dir):
+    """A strip of a few discs per pack, ``<out_dir>/<pack>.png``: what the web
+    UI shows for a pack whose images are not on the box."""
+    os.makedirs(out_dir, exist_ok=True)
+    for pack in packs.definitions():
+        names = pack['preview']
+        strip = pygame.Surface((PREVIEW_DISC * len(names), PREVIEW_DISC), pygame.SRCALPHA)
+        for i, name in enumerate(names):
+            img = pygame.image.load(os.path.join(packs.folder(pack['id']), f'{name}.png'))
+            strip.blit(pygame.transform.smoothscale(img, (PREVIEW_DISC - 8,) * 2),
+                       (i * PREVIEW_DISC + 4, 4))
+        _save(strip, os.path.join(out_dir, f"{pack['id']}.png"))
+        print(f"  {pack['id']}.png")
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -158,7 +185,13 @@ def main(argv=None):
     ap.add_argument("--force", action="store_true", help="render every style again")
     ap.add_argument("--check", action="store_true",
                     help="render nothing; exit 1 listing styles that are missing or out of date")
+    ap.add_argument("--previews", metavar="DIR",
+                    help="write each pack's preview strip into DIR, and render nothing")
     args = ap.parse_args(argv)
+
+    if args.previews:
+        write_previews(args.previews)
+        return 0
 
     if args.check:
         stale = [(name, reason) for name, _p, _r, _v, _k, reason in plan() if reason]
@@ -187,7 +220,11 @@ def main(argv=None):
             continue
         print(f"  rendering {name} ({reason}) at {PRERENDER_SIZE}px radius...", end=" ", flush=True)
         started = time.monotonic()
-        _save(render(variant, PRERENDER_SIZE), path)
+        try:
+            _save(render(variant, PRERENDER_SIZE), path)
+        except pressed.NoGPU as e:
+            print(f'\n{e}', file=sys.stderr)
+            return 1
         _record_key(path, name, key)
         print(f"{time.monotonic() - started:.1f}s")
         done += 1

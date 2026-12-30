@@ -1,0 +1,14 @@
+{
+  "id": "cloudy",
+  "name": "Cloudy Effect",
+  "family": "cloudy",
+  "default": false,
+  "order": 10,
+  "description": "Pellets of pigment pressed out through clear vinyl.",
+  "preview": [
+    "cloudy-tangerine",
+    "cloudy-iceberg",
+    "cloudy-moss",
+    "cloudy-cherry"
+  ]
+}

@@ -1,0 +1,14 @@
+{
+  "name": "core-iris",
+  "family": "core",
+  "order": 433,
+  "seed": 56,
+  "params": {
+    "middle": [14, 14, 18],
+    "outside": "clear",
+    "second": [24, 120, 190],
+    "ring": 0.24,
+    "radius": 0.46,
+    "soft": 0.016
+  }
+}

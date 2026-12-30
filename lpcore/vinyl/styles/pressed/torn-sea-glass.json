@@ -1,0 +1,14 @@
+{
+  "name": "torn-sea-glass",
+  "family": "torn",
+  "order": 710,
+  "seed": 17,
+  "params": {
+    "light": [150, 206, 184],
+    "dark": [108, 172, 150],
+    "smoke": [34, 78, 64],
+    "darkest": [12, 30, 26],
+    "second": [238, 240, 232],
+    "much": 0.42
+  }
+}

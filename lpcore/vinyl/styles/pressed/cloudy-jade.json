@@ -1,0 +1,20 @@
+{
+  "name": "cloudy-jade",
+  "family": "cloudy",
+  "order": 106,
+  "seed": 17,
+  "params": {
+    "dye": [6, 138, 76],
+    "core": 1.0,
+    "rim": 0.1,
+    "core_radius": 0.74,
+    "core_soft": 0.13,
+    "clusters": 70,
+    "cluster_size": 3,
+    "mist": 0.7,
+    "pellet_density": 0.6,
+    "smear": 0.4,
+    "rimward": 0.3,
+    "ragged": 0.45
+  }
+}

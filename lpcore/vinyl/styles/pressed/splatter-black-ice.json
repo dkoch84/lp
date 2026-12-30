@@ -1,0 +1,17 @@
+{
+  "name": "splatter-black-ice",
+  "family": "splatter",
+  "order": 213,
+  "seed": 32,
+  "params": {
+    "vinyl": [34, 24, 20],
+    "mist": 0.5,
+    "drops": 130,
+    "drop_colors": [
+      [214, 208, 196],
+      [150, 168, 190]
+    ],
+    "tail_grain": 1.0,
+    "tail_strength": 0.9
+  }
+}

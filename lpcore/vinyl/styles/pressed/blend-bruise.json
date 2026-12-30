@@ -1,0 +1,11 @@
+{
+  "name": "blend-bruise",
+  "family": "blend",
+  "order": 323,
+  "seed": 44,
+  "params": {
+    "middle": [66, 18, 96],
+    "ring": [232, 164, 214],
+    "outside": [24, 20, 60]
+  }
+}

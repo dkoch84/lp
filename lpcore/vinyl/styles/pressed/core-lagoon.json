@@ -1,0 +1,10 @@
+{
+  "name": "core-lagoon",
+  "family": "core",
+  "order": 428,
+  "seed": 51,
+  "params": {
+    "middle": [250, 86, 8],
+    "outside": [110, 238, 246, 0.9]
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "name": "torn-grape-smoke",
+  "family": "torn",
+  "order": 708,
+  "seed": 86,
+  "params": {
+    "light": [150, 150, 158],
+    "dark": [112, 112, 120],
+    "smoke": [44, 42, 50],
+    "darkest": [14, 12, 18],
+    "second": [104, 40, 120],
+    "much": 0.45
+  }
+}

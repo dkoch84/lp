@@ -1,0 +1,14 @@
+{
+  "id": "clouds",
+  "name": "Clouds",
+  "family": "clouds",
+  "default": true,
+  "order": 3,
+  "description": "Soft pastel skies.",
+  "preview": [
+    "diamond-morning",
+    "sunset-peach",
+    "seafoam",
+    "storm-grey"
+  ]
+}

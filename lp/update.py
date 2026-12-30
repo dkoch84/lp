@@ -7,7 +7,8 @@ A kiosk nobody wants to ssh into keeps its releases under one folder:
       current -> releases/<tag>
       venv/               one shared virtualenv (pip runs only when
                           requirements.txt changes between releases)
-      cache/              the rendered vinyl images, shared across releases
+      cache/              the rendered vinyl images, a folder per vinyl pack,
+                          shared across releases
       data/               state files (favorites, port, Last.fm session)
       tmp/                downloads in flight
 
@@ -35,6 +36,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -104,6 +106,7 @@ class Updater:
         self.latest = None          # last release seen by check()
         self.checked_at = None
         self.progress = {}          # {'phase', 'asset', 'done', 'total'}
+        self._work = threading.Lock()   # one install, update or pack, at a time
 
     # --- layout -----------------------------------------------------------
 
@@ -248,28 +251,130 @@ class Updater:
                 return False
         return True
 
-    def sync_cache(self, manifest, assets):
-        """Bring ``cache/`` up to the manifest, one family tarball at a time,
-        skipping families whose every image already matches. Images land via
-        os.replace so a running renderer never opens a half-written file."""
-        fetched = []
-        for family, entry in manifest.get('cache', {}).items():
-            if self._cache_family_current(family, entry['files']):
-                continue
-            name = entry['asset']
-            tarball = self._download(name, assets[name], manifest['assets'][name])
-            partial = os.path.join(self.cache_dir, f'.{family}.partial')
-            shutil.rmtree(partial, ignore_errors=True)
-            self.progress = {'phase': 'unpacking', 'asset': name}
-            self._extract(tarball, partial)
-            target = os.path.join(self.cache_dir, family)
-            os.makedirs(target, exist_ok=True)
+    # --- vinyl packs -------------------------------------------------------
+    # Each family of images is a vinyl pack: one tarball, one folder under
+    # cache/. The manifest lists them under 'packs', or 'cache' before packs. A pack is installed when its folder has images. The
+    # only thing written down is which packs were removed by hand, so an update
+    # does not bring a default pack back.
+
+    @staticmethod
+    def _families(manifest):
+        return manifest.get('packs') or manifest.get('cache', {})
+
+    @property
+    def _packs_file(self):
+        return os.path.join(self.data_dir, '.lp_packs.json')
+
+    def removed_packs(self):
+        try:
+            with open(self._packs_file) as f:
+                return set(json.load(f).get('removed', []))
+        except (OSError, ValueError):
+            return set()
+
+    def _mark_pack(self, family, removed):
+        marked = self.removed_packs()
+        (marked.add if removed else marked.discard)(family)
+        os.makedirs(self.data_dir, exist_ok=True)
+        tmp = self._packs_file + '.tmp'
+        with open(tmp, 'w') as f:
+            json.dump({'removed': sorted(marked)}, f)
+        os.replace(tmp, self._packs_file)
+
+    def _pack_images(self, family):
+        try:
+            return [n for n in os.listdir(os.path.join(self.cache_dir, family))
+                    if n.endswith('.png') and not n.startswith('.')]
+        except OSError:
+            return []
+
+    def _wants_pack(self, family, manifest):
+        """Whether an update should bring this pack: yes if it is installed or
+        a default (a release from before packs names none, and meant all of
+        them), no if it was removed here."""
+        if family in self.removed_packs():
+            return False
+        listed = manifest.get('packs', {}).get(family)
+        return listed is None or listed['default'] or bool(self._pack_images(family))
+
+    def _sync_family(self, family, manifest, assets):
+        """Bring one pack's folder up to the manifest. Returns True when it had
+        to be downloaded. Images land by rename, so a running renderer never
+        opens a half-written file, and a new pack appears all at once."""
+        entry = self._families(manifest)[family]
+        if self._cache_family_current(family, entry['files']):
+            return False
+        name = entry['asset']
+        tarball = self._download(name, assets[name], manifest['assets'][name])
+        partial = os.path.join(self.cache_dir, f'.{family}.partial')
+        shutil.rmtree(partial, ignore_errors=True)
+        self.progress = {'phase': 'unpacking', 'asset': name}
+        self._extract(tarball, partial)
+        target = os.path.join(self.cache_dir, family)
+        if os.path.isdir(target):
             for image in os.listdir(os.path.join(partial, family)):
                 os.replace(os.path.join(partial, family, image), os.path.join(target, image))
-            shutil.rmtree(partial, ignore_errors=True)
-            os.unlink(tarball)
-            fetched.append(family)
+        else:
+            os.replace(os.path.join(partial, family), target)
+        shutil.rmtree(partial, ignore_errors=True)
+        os.unlink(tarball)
+        return True
+
+    def sync_cache(self, manifest, assets):
+        """Bring every pack this install has (or should have) up to the
+        manifest, skipping those whose every image already matches."""
+        fetched = []
+        for family, entry in self._families(manifest).items():
+            if not self._wants_pack(family, manifest):
+                continue
+            if self._sync_family(family, manifest, assets):
+                fetched.append(family)
+            if 'packs' in manifest:         # images that moved to another pack, or are gone
+                for image in set(self._pack_images(family)) - set(entry['files']):
+                    os.unlink(os.path.join(self.cache_dir, family, image))
         return fetched
+
+    def _begin_pack_work(self, family):
+        if not re.fullmatch(r'[a-z0-9-]+', family):
+            raise UpdateError(f'bad pack name {family!r}')
+        if not self._work.acquire(blocking=False):
+            raise UpdateError('an update is being installed; try again when it is done')
+
+    def install_pack(self, family):
+        """Download one pack from the release that is installed (not the latest
+        one: its images belong with its renderer)."""
+        self._begin_pack_work(family)
+        try:
+            tag = self.current_release()
+            if not tag:
+                raise UpdateError('no release is installed')
+            base = f'https://github.com/{self.repo}/releases/download/{tag}'
+            self.progress = {'phase': 'downloading', 'asset': MANIFEST_NAME}
+            manifest = self._fetch(f'{base}/{MANIFEST_NAME}')
+            if family not in self._families(manifest):
+                raise UpdateError(f'release {tag} has no {family} pack')
+            name = self._families(manifest)[family]['asset']
+            os.makedirs(self.cache_dir, exist_ok=True)
+            self._sync_family(family, manifest, {name: f'{base}/{name}'})
+            self._mark_pack(family, removed=False)
+        finally:
+            shutil.rmtree(self.tmp_dir, ignore_errors=True)
+            self.progress = {}
+            self._work.release()
+
+    def remove_pack(self, family):
+        """Delete one pack's images and remember not to bring them back."""
+        self._begin_pack_work(family)
+        try:
+            self._mark_pack(family, removed=True)
+            target = os.path.join(self.cache_dir, family)
+            going = os.path.join(self.cache_dir, f'.{family}.removed')
+            shutil.rmtree(going, ignore_errors=True)
+            if os.path.isdir(target):
+                os.replace(target, going)       # gone at once, then deleted
+                shutil.rmtree(going, ignore_errors=True)
+        finally:
+            self._work.release()
 
     def ensure_venv(self):
         if os.path.isfile(self.python()):
@@ -323,6 +428,10 @@ class Updater:
     def install(self, tag=None, force=False):
         """Fetch and stage the latest release (or ``tag``), leaving ``current``
         pointing at it. Returns the installed tag. Does not restart anything."""
+        with self._work:
+            return self._install(tag, force)
+
+    def _install(self, tag, force):
         self.check()            # always fresh: one cheap call, never a stale listing
         if tag and self.latest['tag'] != tag:
             raise UpdateError(f'only the latest release ({self.latest["tag"]}) can be installed')
@@ -336,7 +445,7 @@ class Updater:
         manifest = self._fetch(assets[MANIFEST_NAME])
         if manifest.get('release') != tag:
             raise UpdateError(f'manifest is for {manifest.get("release")}, release is {tag}')
-        for name in [manifest['source']] + [c['asset'] for c in manifest['cache'].values()]:
+        for name in [manifest['source']] + [p['asset'] for p in self._families(manifest).values()]:
             if name not in assets:
                 raise UpdateError(f'release {tag} is missing asset {name}')
 

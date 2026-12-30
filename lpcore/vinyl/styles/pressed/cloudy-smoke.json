@@ -1,0 +1,17 @@
+{
+  "name": "cloudy-smoke",
+  "family": "cloudy",
+  "order": 111,
+  "seed": 22,
+  "params": {
+    "dye": [70, 72, 78],
+    "pellet": [24, 24, 27],
+    "core": 1.35,
+    "rim": 0.7,
+    "clusters": 90,
+    "cluster_size": 7,
+    "pellet_density": 1.0,
+    "wake": 0.9,
+    "clear": [214, 218, 222, 0.4]
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "name": "cloudy-orchid",
+  "family": "cloudy",
+  "order": 108,
+  "seed": 19,
+  "params": {
+    "dye": [120, 34, 160],
+    "core": 1.0,
+    "rim": 0.6,
+    "clusters": 90,
+    "pellet_density": 0.8,
+    "rimward": 0.35,
+    "clear": [222, 212, 232, 0.62]
+  }
+}

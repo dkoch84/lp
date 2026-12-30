@@ -1,0 +1,11 @@
+{
+  "name": "blend-forest",
+  "family": "blend",
+  "order": 327,
+  "seed": 48,
+  "params": {
+    "middle": [10, 52, 36],
+    "ring": [214, 202, 110],
+    "outside": [22, 92, 50]
+  }
+}

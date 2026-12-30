@@ -1,0 +1,16 @@
+{
+  "name": "cloudy-tangerine",
+  "family": "cloudy",
+  "order": 100,
+  "seed": 11,
+  "params": {
+    "dye": [250, 72, 0],
+    "core": 1.0,
+    "rim": 0.62,
+    "pellet_density": 0.55,
+    "core_radius": 0.72,
+    "clusters": 95,
+    "rimward": 0.45,
+    "wake": 0.86
+  }
+}

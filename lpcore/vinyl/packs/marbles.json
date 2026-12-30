@@ -1,0 +1,14 @@
+{
+  "id": "marbles",
+  "name": "Marbles",
+  "family": "smoke",
+  "default": true,
+  "order": 1,
+  "description": "Translucent smoke in one colour each, from oxblood to aqua.",
+  "preview": [
+    "teal-marble",
+    "purple-marble",
+    "crimson-marble",
+    "amber-marble"
+  ]
+}

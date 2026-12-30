@@ -1,0 +1,15 @@
+{
+  "name": "wisp-jupiter",
+  "family": "wisp",
+  "order": 654,
+  "seed": 87,
+  "params": {
+    "ink": [120, 44, 16],
+    "vinyl": [246, 222, 186],
+    "veils": 0.6,
+    "bands": 0.8,
+    "threads": 0.3,
+    "around": 0.95,
+    "scale": 2.2
+  }
+}

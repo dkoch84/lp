@@ -1,0 +1,15 @@
+{
+  "name": "cloudy-rose",
+  "family": "cloudy",
+  "order": 109,
+  "seed": 20,
+  "params": {
+    "dye": [232, 56, 110],
+    "core": 0.95,
+    "rim": 0.55,
+    "clusters": 85,
+    "pellet_density": 0.8,
+    "rimward": 0.35,
+    "clear": [236, 214, 222, 0.62]
+  }
+}

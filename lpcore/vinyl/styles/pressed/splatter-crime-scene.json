@@ -1,0 +1,16 @@
+{
+  "name": "splatter-crime-scene",
+  "family": "splatter",
+  "order": 214,
+  "seed": 33,
+  "params": {
+    "vinyl": "clear",
+    "drops": 170,
+    "drop_colors": [
+      [222, 16, 18],
+      [166, 8, 14]
+    ],
+    "drop_size": 0.016,
+    "tail_grain": 0.3
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "name": "wisp-hazard",
+  "family": "wisp",
+  "order": 652,
+  "seed": 85,
+  "params": {
+    "ink": [20, 20, 28],
+    "vinyl": [252, 246, 10],
+    "veils": 0.25,
+    "threads": 0.5,
+    "rim": 1.2,
+    "clear_middle": 0.9,
+    "knots": 0.4
+  }
+}

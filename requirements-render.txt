@@ -1,0 +1,3 @@
+# Only for rendering the Cloudy Effect vinyls (lpcore/vinyl/cloudy.py) on a GPU.
+# Their images are committed, so nothing that plays a record needs this.
+wgpu==0.33.0

@@ -1,0 +1,12 @@
+{
+  "name": "blend-bone",
+  "family": "blend",
+  "order": 326,
+  "seed": 47,
+  "params": {
+    "middle": [22, 22, 24],
+    "ring": [234, 228, 212],
+    "outside": [30, 30, 32],
+    "speckle": 0.35
+  }
+}

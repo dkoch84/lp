@@ -1,0 +1,14 @@
+{
+  "id": "splatter",
+  "name": "Splatter",
+  "family": "splatter",
+  "default": false,
+  "order": 11,
+  "description": "Drops of colour thrown on before pressing.",
+  "preview": [
+    "splatter-hornet",
+    "splatter-black-ice",
+    "splatter-confetti",
+    "splatter-oil-slick"
+  ]
+}

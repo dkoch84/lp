@@ -1,0 +1,20 @@
+{
+  "name": "split-moon-phase",
+  "family": "split",
+  "order": 545,
+  "seed": 70,
+  "params": {
+    "colors": [
+      [6, 30, 206],
+      "clear"
+    ],
+    "wedges": [
+      [-0.075, 0.075, 1],
+      [0.425, 0.575, 1]
+    ],
+    "hole": 0.46,
+    "hole_soft": 0.12,
+    "grain": 1,
+    "soft": 0.004
+  }
+}

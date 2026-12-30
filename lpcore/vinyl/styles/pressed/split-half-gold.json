@@ -1,0 +1,17 @@
+{
+  "name": "split-half-gold",
+  "family": "split",
+  "order": 536,
+  "seed": 61,
+  "params": {
+    "colors": [
+      [14, 14, 20],
+      [176, 146, 36]
+    ],
+    "wedges": [
+      [0, 0.5, 1]
+    ],
+    "bend": 0.5,
+    "turn": 0.12
+  }
+}

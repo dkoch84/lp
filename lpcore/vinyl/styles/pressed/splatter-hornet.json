@@ -1,0 +1,18 @@
+{
+  "name": "splatter-hornet",
+  "family": "splatter",
+  "order": 212,
+  "seed": 31,
+  "params": {
+    "vinyl": [246, 222, 8],
+    "drops": 230,
+    "drop_colors": [
+      [172, 16, 6]
+    ],
+    "pool": 0.8,
+    "tail_strength": 0.6,
+    "tail_grain": 0.2,
+    "drop_size": 0.013,
+    "inward": 0.35
+  }
+}

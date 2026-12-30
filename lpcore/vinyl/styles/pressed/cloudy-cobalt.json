@@ -1,0 +1,19 @@
+{
+  "name": "cloudy-cobalt",
+  "family": "cloudy",
+  "order": 101,
+  "seed": 12,
+  "params": {
+    "dye": [8, 66, 190],
+    "clear": [196, 220, 234, 0.62],
+    "core": 1.0,
+    "rim": 0.85,
+    "wake": 0.6,
+    "lip": 0.6,
+    "pellet_density": 0.7,
+    "clusters": 120,
+    "cluster_size": 4,
+    "core_radius": 0.8,
+    "rimward": 0.3
+  }
+}

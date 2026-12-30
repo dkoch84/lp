@@ -1185,19 +1185,20 @@ class StudioController(QObject):
         """Rendered images of the catalog styles in this family, for the compare strip."""
         from PySide6.QtCore import QUrl
 
-        from lpcore.vinyl.cache import CACHE_DIR, NEBULA_CACHE_DIR
+        from lpcore.vinyl import packs
         if self._family == "mandelbrot":
-            items = [(f"{v[4]}-{v[5]}", CACHE_DIR) for v in MANDELBROT_VARIANTS]
+            items = [("mandelbrot", v) for v in MANDELBROT_VARIANTS]
         elif self._family in SHIPPABLE:
             route = {"layers": "smoke", "clouds": "clouds"}
-            items = [(v[2], NEBULA_CACHE_DIR) for v in fractals.NEBULA_VARIANTS
+            items = [("nebula", v) for v in fractals.NEBULA_VARIANTS
                      if route.get(v[6] if len(v) > 6 else None, "nebula") == self._family]
         else:
             items = []
         shipped = set(styles.names())
         return [{"name": name, "url": QUrl.fromLocalFile(path).toString(), "shipped": name in shipped}
-                for name, folder in items
-                for path in [os.path.join(folder, f"{name}.png")] if os.path.isfile(path)]
+                for kind, v in items
+                for name, path in [(packs.image_name(kind, v), packs.image_path(kind, v))]
+                if os.path.isfile(path)]
 
     @Slot(int, result="QVariantList")
     def hueVariations(self, count):

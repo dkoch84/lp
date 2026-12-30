@@ -1,0 +1,14 @@
+{
+  "name": "torn-bone-black",
+  "family": "torn",
+  "order": 702,
+  "seed": 23,
+  "params": {
+    "light": [232, 224, 204],
+    "dark": [200, 190, 168],
+    "smoke": [96, 88, 78],
+    "darkest": [18, 16, 16],
+    "second": [24, 22, 24],
+    "much": 0.42
+  }
+}

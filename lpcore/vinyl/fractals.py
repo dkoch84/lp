@@ -14,9 +14,8 @@ import pygame
 from lpcore.vinyl.catalog import (
     JULIA_VARIANTS, MANDELBROT_COLORS, MANDELBROT_VARIANTS, MANDELBROT_ZOOMS,
     MUNAFO_VARIANTS, PRERENDER_SIZE, STYLE_DISTRIBUTION, VINYL_COLORS)
-from lpcore.vinyl import styles
-from lpcore.vinyl.cache import (
-    CACHE_DIR, JULIA_CACHE_DIR, MUNAFO_CACHE_DIR, MUNAFO_SOURCE_DIR, NEBULA_CACHE_DIR)
+from lpcore.vinyl import packs, styles
+from lpcore.vinyl.cache import JULIA_CACHE_DIR, MUNAFO_SOURCE_DIR
 
 
 def _make_nebula_grids(seed, count=8, grid_size=64):
@@ -931,44 +930,24 @@ def prerender_all():
     high-res (9000x9000) gold archives in munafo_work/configs/ — the deep
     zoom detail is preserved because we shrink already-resolved pixels
     rather than re-running the math at low resolution."""
-    os.makedirs(CACHE_DIR, exist_ok=True)
-    for variant in MANDELBROT_VARIANTS:
-        name = variant[4]
-        color = variant[5]
-        cache_name = f'{name}-{color}'
-        path = os.path.join(CACHE_DIR, f'{cache_name}.png')
-        print(f'  rendering mandelbrot/{cache_name} at {PRERENDER_SIZE}px radius...', end=' ', flush=True)
-        surf = _render_mandelbrot_surface(variant, PRERENDER_SIZE)
-        pygame.image.save(surf, path)
-        print('done')
-    print(f'cached {len(MANDELBROT_VARIANTS)} mandelbrot variants in {CACHE_DIR}')
-
-    if os.path.isdir(MUNAFO_SOURCE_DIR):
-        os.makedirs(MUNAFO_CACHE_DIR, exist_ok=True)
-        for variant in MUNAFO_VARIANTS:
-            config_name = variant[0]
-            path = os.path.join(MUNAFO_CACHE_DIR, f'{config_name}.png')
-            print(f'  downsampling munafo/{config_name} to {PRERENDER_SIZE}px radius...',
+    def _render(kind, variants, render):
+        for variant in variants:
+            path = packs.image_path(kind, variant)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            print(f'  rendering {kind}/{packs.image_name(kind, variant)} at {PRERENDER_SIZE}px radius...',
                   end=' ', flush=True)
-            surf = _render_munafo_surface(variant, PRERENDER_SIZE)
-            pygame.image.save(surf, path)
+            pygame.image.save(render(variant, PRERENDER_SIZE), path)
             print('done')
-        print(f'cached {len(MUNAFO_VARIANTS)} munafo variants in {MUNAFO_CACHE_DIR}')
-    else:
-        print(f'  skipping munafo prerender — gold archives not found at '
-              f'{MUNAFO_SOURCE_DIR}')
-        print(f'  (committed cache at {MUNAFO_CACHE_DIR} will still be used '
-              f'at runtime; clone the bongsweat repo as a sibling to regenerate)')
+        print(f'cached {len(variants)} {kind} variants')
 
-    os.makedirs(NEBULA_CACHE_DIR, exist_ok=True)
-    for variant in NEBULA_VARIANTS:
-        name = variant[2]
-        path = os.path.join(NEBULA_CACHE_DIR, f'{name}.png')
-        print(f'  rendering nebula/{name} at {PRERENDER_SIZE}px radius...', end=' ', flush=True)
-        surf = _render_nebula_surface(variant, PRERENDER_SIZE)
-        pygame.image.save(surf, path)
-        print('done')
-    print(f'cached {len(NEBULA_VARIANTS)} nebula variants in {NEBULA_CACHE_DIR}')
+    _render('mandelbrot', MANDELBROT_VARIANTS, _render_mandelbrot_surface)
+    if os.path.isdir(MUNAFO_SOURCE_DIR):
+        _render('munafo', MUNAFO_VARIANTS, _render_munafo_surface)
+    else:
+        print(f'  skipping munafo prerender: gold archives not found at {MUNAFO_SOURCE_DIR}')
+        print('  (the committed images are still used at runtime; clone the bongsweat '
+              'repo as a sibling to regenerate)')
+    _render('nebula', NEBULA_VARIANTS, _render_nebula_surface)
 
     # Julia labels — rendered smaller (~label size, not full record).
     os.makedirs(JULIA_CACHE_DIR, exist_ok=True)
@@ -983,15 +962,29 @@ def prerender_all():
     print(f'cached {len(JULIA_VARIANTS)} julia variants in {JULIA_CACHE_DIR}')
 
 def _pick_vinyl_style(album_path, override='random'):
-    """Pick a vinyl style. If override is set, use that; otherwise random per album."""
+    """Pick a vinyl style. If override is set, use that; otherwise random per album.
+
+    Only styles from installed packs are picked. Asking for one style whose pack
+    is not installed gives black, never some other style in its place; so does
+    asking for a family that has nothing installed."""
     rng = random.Random(album_path)
+    if packs.missing_pack(override):
+        return {'type': 'black'}
+    have = {kind: packs.variants(kind) for kind in packs.KINDS}
+    families = [kind for kind in packs.KINDS if have[kind]]
+
+    def drawable(style_type):
+        if style_type == 'pattern':
+            return bool(families)
+        return style_type not in have or bool(have[style_type])
 
     if override == 'random':
-        total = sum(w for _, w in STYLE_DISTRIBUTION)
+        weights = [(stype, w) for stype, w in STYLE_DISTRIBUTION if drawable(stype)]
+        total = sum(w for _, w in weights)
         roll = rng.randint(0, total - 1)
         style_type = 'black'
         cumulative = 0
-        for stype, weight in STYLE_DISTRIBUTION:
+        for stype, weight in weights:
             cumulative += weight
             if roll < cumulative:
                 style_type = stype
@@ -1008,12 +1001,14 @@ def _pick_vinyl_style(album_path, override='random'):
         style_type = 'nebula'
     elif override.startswith('munafo'):
         style_type = 'munafo'
+    elif override.startswith('pressed'):
+        style_type = 'pressed'
     elif override.startswith('pattern'):
         style_type = 'pattern'
     else:
         style_type = 'black'
 
-    if style_type == 'black':
+    if style_type == 'black' or not drawable(style_type):
         return {'type': 'black'}
     elif style_type == 'color':
         if override.startswith('color-'):
@@ -1026,53 +1021,59 @@ def _pick_vinyl_style(album_path, override='random'):
         if override.startswith('mandelbrot-'):
             spec = override[len('mandelbrot-'):]
             # Check for zoom-color combo (e.g. "seahorse-purple")
-            for v in MANDELBROT_VARIANTS:
+            for v in have['mandelbrot']:
                 if f'{v[4]}-{v[5]}' == spec:
                     return {'type': 'mandelbrot', 'variant': v}
             # Check for color only (e.g. "purple") — random zoom in that color
             if spec in MANDELBROT_COLORS:
-                color_variants = [v for v in MANDELBROT_VARIANTS if v[5] == spec]
+                color_variants = [v for v in have['mandelbrot'] if v[5] == spec]
                 return {'type': 'mandelbrot', 'variant': rng.choice(color_variants)}
             # Check for zoom only (e.g. "seahorse") — random color for that zoom
             for z in MANDELBROT_ZOOMS:
                 if z[4] == spec:
-                    zoom_variants = [v for v in MANDELBROT_VARIANTS if v[4] == spec]
+                    zoom_variants = [v for v in have['mandelbrot'] if v[4] == spec]
                     return {'type': 'mandelbrot', 'variant': rng.choice(zoom_variants)}
-        variant = rng.choice(MANDELBROT_VARIANTS)
+        variant = rng.choice(have['mandelbrot'])
         return {'type': 'mandelbrot', 'variant': variant}
     elif style_type == 'nebula':
         if override.startswith('nebula-'):
             variant_name = override[len('nebula-'):]
-            for v in NEBULA_VARIANTS:
+            for v in have['nebula']:
                 if v[2] == variant_name:
                     return {'type': 'nebula', 'variant': v}
-        variant = rng.choice(NEBULA_VARIANTS)
+        variant = rng.choice(have['nebula'])
         return {'type': 'nebula', 'variant': variant}
     elif style_type == 'munafo':
         # Accept "munafo", "munafo-deep5_v1", or "munafo-deep5".
         if override.startswith('munafo-'):
             spec = override[len('munafo-'):]
-            for v in MUNAFO_VARIANTS:
+            for v in have['munafo']:
                 if v[0] == spec or v[1] == f'munafo-{spec}' or v[0].startswith(spec):
                     return {'type': 'munafo', 'variant': v}
-        variant = rng.choice(MUNAFO_VARIANTS)
+        variant = rng.choice(have['munafo'])
         return {'type': 'munafo', 'variant': variant}
+    elif style_type == 'pressed':
+        for v in have['pressed']:
+            if override == f'pressed-{v[0]}':
+                return {'type': 'pressed', 'variant': v}
+        return {'type': 'pressed', 'variant': rng.choice(have['pressed'])}
     elif style_type == 'pattern':
         # Picture-disc with a fractal body. Override forms:
         #   pattern                       — random fractal
         #   pattern-mandelbrot            — random mandelbrot
         #   pattern-mandelbrot-X-Y        — specific mandelbrot
         #   pattern-nebula / -nebula-X    — nebula
-        #   pattern-munafo  / -munafo-X   — munafo
+        #   pattern-munafo  / -munafo-X   : munafo
+        #   pattern-pressed / -pressed-X  : pressed
         sub_type = None
         sub_variant = None
         if override == 'pattern':
-            sub_type = rng.choice(['mandelbrot', 'nebula', 'munafo'])
+            sub_type = rng.choice(families)
         elif override.startswith('pattern-mandelbrot'):
             sub_type = 'mandelbrot'
             spec = override[len('pattern-mandelbrot'):].lstrip('-')
             if spec:
-                for v in MANDELBROT_VARIANTS:
+                for v in have['mandelbrot']:
                     if f'{v[4]}-{v[5]}' == spec:
                         sub_variant = v
                         break
@@ -1080,7 +1081,7 @@ def _pick_vinyl_style(album_path, override='random'):
             sub_type = 'nebula'
             spec = override[len('pattern-nebula'):].lstrip('-')
             if spec:
-                for v in NEBULA_VARIANTS:
+                for v in have['nebula']:
                     if v[2] == spec:
                         sub_variant = v
                         break
@@ -1088,20 +1089,23 @@ def _pick_vinyl_style(album_path, override='random'):
             sub_type = 'munafo'
             spec = override[len('pattern-munafo'):].lstrip('-')
             if spec:
-                for v in MUNAFO_VARIANTS:
+                for v in have['munafo']:
                     if v[0] == spec or v[0].startswith(spec):
                         sub_variant = v
                         break
+        elif override.startswith('pattern-pressed'):
+            sub_type = 'pressed'
+            for v in have['pressed']:
+                if override == f'pattern-pressed-{v[0]}':
+                    sub_variant = v
+                    break
         else:
-            sub_type = rng.choice(['mandelbrot', 'nebula', 'munafo'])
+            sub_type = rng.choice(families)
 
         if sub_variant is None:
-            if sub_type == 'mandelbrot':
-                sub_variant = rng.choice(MANDELBROT_VARIANTS)
-            elif sub_type == 'nebula':
-                sub_variant = rng.choice(NEBULA_VARIANTS)
-            elif sub_type == 'munafo':
-                sub_variant = rng.choice(MUNAFO_VARIANTS)
+            if not have[sub_type]:
+                return {'type': 'black'}
+            sub_variant = rng.choice(have[sub_type])
         return {'type': 'pattern',
                 'sub': {'type': sub_type, 'variant': sub_variant}}
     elif style_type == 'clear':

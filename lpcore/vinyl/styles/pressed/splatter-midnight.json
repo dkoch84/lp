@@ -1,0 +1,15 @@
+{
+  "name": "splatter-midnight",
+  "family": "splatter",
+  "order": 217,
+  "seed": 36,
+  "params": {
+    "vinyl": [16, 30, 96],
+    "drops": 180,
+    "drop_colors": [
+      [236, 238, 244],
+      [244, 190, 40]
+    ],
+    "tail_grain": 0.7
+  }
+}

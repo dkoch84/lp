@@ -1,0 +1,19 @@
+{
+  "name": "cloudy-iceberg",
+  "family": "cloudy",
+  "order": 102,
+  "seed": 13,
+  "params": {
+    "dye": [8, 52, 140],
+    "core": 1.15,
+    "rim": 0.62,
+    "pellet_density": 0.8,
+    "clusters": 120,
+    "core_radius": 0.6,
+    "core_soft": 0.4,
+    "rimward": 0.15,
+    "wake": 0.8,
+    "lip": 0.75,
+    "clear": [196, 220, 234, 0.62]
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "name": "wisp-insomnia",
+  "family": "wisp",
+  "order": 650,
+  "seed": 83,
+  "params": {
+    "ink": [24, 30, 32],
+    "veils": 0.6,
+    "threads": 0.6,
+    "lines": 0.3,
+    "around": 0.45,
+    "drops": 60,
+    "drop_colors": [
+      [200, 14, 48]
+    ],
+    "tail_grain": 0.1,
+    "tail": 0.35,
+    "tail_strength": 0.55,
+    "vinyl": [196, 204, 202, 0.4]
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "name": "torn-purple-pink",
+  "family": "torn",
+  "order": 706,
+  "seed": 63,
+  "params": {
+    "light": [110, 60, 190],
+    "dark": [76, 36, 146],
+    "smoke": [28, 12, 62],
+    "darkest": [14, 8, 28],
+    "second": [236, 130, 180],
+    "much": 0.44
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "id": "split",
+  "name": "Split",
+  "family": "split",
+  "default": false,
+  "order": 14,
+  "description": "Halves, quarters, stripes and pinwheels.",
+  "preview": [
+    "split-tricolor",
+    "split-pinwheel",
+    "split-tide",
+    "split-moon-phase"
+  ]
+}

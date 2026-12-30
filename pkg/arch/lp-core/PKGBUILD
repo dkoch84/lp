@@ -2,7 +2,7 @@
 pkgname=lp-core
 pkgver=0.r106
 pkgrel=1
-pkgdesc="Shared engine for lp-deck and lp-studio: the vinyl renderer, its pre-rendered styles and playback"
+pkgdesc="Shared engine for lp-deck and lp-studio: the vinyl renderer and playback"
 arch=('x86_64')
 url="https://github.com/dkoch84/lp"
 license=('GPL-3.0-or-later')
@@ -10,7 +10,17 @@ license=('GPL-3.0-or-later')
 # /usr/lib/lp/vendor. pygame-ce is a compiled wheel for one Python minor
 # version, hence the upper bound: a Python upgrade needs a rebuild.
 depends=('python>=3.14' 'python<3.15' 'python-numpy' 'python-yaml' 'python-mutagen'
-         'python-pylast' 'vlc')
+         'python-pylast' 'vlc'
+         "lp-vinyl-marbles=$pkgver" "lp-vinyl-nebula=$pkgver"
+         "lp-vinyl-clouds=$pkgver" "lp-vinyl-munafo=$pkgver")
+optdepends=('lp-vinyl-mandelbrot: the Mandelbrot vinyl pack'
+            'lp-vinyl-cloudy: the Cloudy Effect vinyl pack'
+            'lp-vinyl-splatter: the Splatter vinyl pack'
+            'lp-vinyl-blend: the A-Side B-Side vinyl pack'
+            'lp-vinyl-core: the Color in Color vinyl pack'
+            'lp-vinyl-split: the Split vinyl pack'
+            'lp-vinyl-wisp: the Smoke and Galaxy vinyl pack'
+            'lp-vinyl-torn: the Two-Color Marbles vinyl pack')
 makedepends=('python-pip')
 options=('!debug' '!strip')
 # pkg/arch/release writes this tarball from a snapshot of the working tree.
@@ -30,6 +40,7 @@ package() {
     local lib="$pkgdir/usr/lib/lp"
     install -dm755 "$lib"
     cp -r --no-preserve=mode lpcore "$lib/"
+    rm -rf "$lib/lpcore/cache"          # the images come in the lp-vinyl-* packages
     cp -r --no-preserve=mode "$srcdir/vendor" "$lib/vendor"
     rm -rf "$lib/vendor/bin"
     # lpcore.version reads the release name from here when there is no .git.

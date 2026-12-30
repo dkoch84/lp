@@ -1,5 +1,5 @@
 """Build the assets a release ships: the source tarball, the rendered vinyl
-caches, and a manifest that ties them together.
+packs, and a manifest that ties them together.
 
 The release workflow (.github/workflows/release.yml) runs this on a tag push
 and attaches the output to the GitHub Release; ``lp.update`` on a kiosk reads
@@ -13,17 +13,23 @@ Assets written to ``--out``:
 
     lp-<tag>.tar.gz                the checkout at that tag (git archive) plus
                                    a RELEASE file naming the tag, so a tarball
-                                   install reports its release without git
-    vinyl-cache-<family>.tar.gz    one per cache family (mandelbrot, nebula,
-                                   munafo): the PNGs under lpcore/cache/<family>
-    release-manifest.json          sha256 + size of every asset above, and the
-                                   sha256 of every cached image per family, so
-                                   an updater downloads a family only when one
-                                   of its images actually changed
+                                   install reports its release without git, and
+                                   PACK_SIZES.json, the download size of each pack
+    vinyl-cache-<pack>.tar.gz      one per vinyl pack (lpcore/vinyl/packs/):
+                                   the PNGs under lpcore/cache/<pack>
+    release-manifest.json          sha256 + size of every asset above, the
+                                   sha256 of every image per pack, so an updater
+                                   downloads a pack only when one of its images
+                                   actually changed, and which packs a new
+                                   install gets
 
 The images are committed to git (they are what was looked at), so this packs
-them straight from the checkout. Families are separate so a retuned nebula
-style costs a kiosk the nebula tarball, not the whole 150 MB cache.
+them straight from the checkout. A kiosk downloads the packs it has, and only
+the ones that changed.
+
+The manifest lists every pack under 'packs'. An updater from before packs reads
+'cache' instead, and downloads all of it, so that holds only the packs such a
+kiosk already had (BEFORE_PACKS): it keeps them, and is given no others.
 """
 import argparse
 import hashlib
@@ -36,9 +42,10 @@ import tarfile
 
 from lpcore.paths import repo_dir
 from lpcore.version import RELEASE_TITLES
+from lpcore.vinyl import packs
 
-CACHE_FAMILIES = ('mandelbrot', 'nebula', 'munafo')
 MANIFEST_NAME = 'release-manifest.json'
+BEFORE_PACKS = ('marbles', 'nebula', 'clouds', 'munafo', 'mandelbrot')      # never add to this
 
 
 def source_asset_name(tag):
@@ -57,8 +64,9 @@ def sha256_file(path):
     return h.hexdigest()
 
 
-def build_source_tarball(tag, out_path, repo=None):
-    """``git archive`` of ``tag`` with a RELEASE stamp appended.
+def build_source_tarball(tag, out_path, repo=None, extra=None):
+    """``git archive`` of ``tag`` with a RELEASE stamp (and any ``extra``
+    {name: bytes}) appended.
 
     The archive is taken uncompressed so the stamp can be appended with
     tarfile, then gzipped in one pass; ``git archive`` itself cannot add a file
@@ -79,10 +87,10 @@ def build_source_tarball(tag, out_path, repo=None):
                 if member.name.startswith(skip):
                     continue
                 tar.addfile(member, src.extractfile(member) if member.isfile() else None)
-        stamp = tag.encode() + b'\n'
-        info = tarfile.TarInfo(prefix + 'RELEASE')
-        info.size = len(stamp)
-        tar.addfile(info, io.BytesIO(stamp))
+        for name, data in {'RELEASE': tag.encode() + b'\n', **(extra or {})}.items():
+            info = tarfile.TarInfo(prefix + name)
+            info.size = len(data)
+            tar.addfile(info, io.BytesIO(data))
 
 
 def build_cache_tarball(family, cache_root, out_path):
@@ -106,7 +114,7 @@ def build_cache_tarball(family, cache_root, out_path):
     return hashes
 
 
-def build(tag, out_dir, cache_root=None, repo=None, families=CACHE_FAMILIES, log=print):
+def build(tag, out_dir, cache_root=None, repo=None, log=print):
     """Build every asset into ``out_dir`` and return the manifest dict."""
     repo = repo or repo_dir()
     cache_root = cache_root or os.path.join(repo, 'lpcore', 'cache')
@@ -118,22 +126,30 @@ def build(tag, out_dir, cache_root=None, repo=None, families=CACHE_FAMILIES, log
         'source': source_asset_name(tag),
         'assets': {},
         'cache': {},
+        'packs': {},
     }
 
-    src_name = source_asset_name(tag)
-    log(f'  {src_name}')
-    build_source_tarball(tag, os.path.join(out_dir, src_name), repo)
-
-    for family in families:
+    sizes = {}
+    for pack in packs.definitions():
+        family = pack['id']
         name = cache_asset_name(family)
         hashes = build_cache_tarball(family, cache_root, os.path.join(out_dir, name))
         if hashes is None:
             log(f'  {name}: no images under {cache_root}/{family}, skipped')
             continue
         log(f'  {name}: {len(hashes)} images')
-        manifest['cache'][family] = {'asset': name, 'files': hashes}
+        images = {'asset': name, 'files': hashes}
+        manifest['packs'][family] = {'name': pack['name'], 'default': pack['default'], **images}
+        if family in BEFORE_PACKS:
+            manifest['cache'][family] = images
+        sizes[family] = os.path.getsize(os.path.join(out_dir, name))
 
-    for name in [src_name] + [c['asset'] for c in manifest['cache'].values()]:
+    src_name = source_asset_name(tag)
+    log(f'  {src_name}')
+    build_source_tarball(tag, os.path.join(out_dir, src_name), repo,
+                         {'PACK_SIZES.json': json.dumps(sizes).encode()})
+
+    for name in [src_name] + [p['asset'] for p in manifest['packs'].values()]:
         path = os.path.join(out_dir, name)
         manifest['assets'][name] = {'sha256': sha256_file(path), 'size': os.path.getsize(path)}
 

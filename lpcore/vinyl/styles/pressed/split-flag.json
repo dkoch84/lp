@@ -1,0 +1,16 @@
+{
+  "name": "split-flag",
+  "family": "split",
+  "order": 541,
+  "seed": 66,
+  "params": {
+    "colors": [
+      [250, 186, 20],
+      "clear",
+      [222, 60, 30]
+    ],
+    "stripe": 0.24,
+    "turn": 0.05,
+    "twist": 0.2
+  }
+}

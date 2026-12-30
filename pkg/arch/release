@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Build the lp-core, lp-deck and lp-studio packages and, optionally, publish
+# Build the lp-core, lp-vinyl-*, lp-deck and lp-studio packages and, optionally, publish
 # them to a pacman repo.
 #
 # Usage: pkg/arch/release [--bump-rel] [--repo DIR]
 #   --bump-rel  increment pkgrel before building (a rebuild of the same commit)
 #   --repo DIR  publish into the pacman repo directory DIR
 #
-# pkgver is 0.r<commit count>, set here in all three PKGBUILDs so they always
+# pkgver is 0.r<commit count>, set here in every PKGBUILD so they always
 # agree (lp-deck and lp-studio depend on lp-core of the same version). A new
 # commit resets pkgrel to 1.
 #
@@ -22,7 +22,7 @@ set -euo pipefail
 
 PROJ="$(cd "$(dirname "$0")/../.." && pwd)"
 ARCH_DIR="$PROJ/pkg/arch"
-PKGS=(lp-core lp-deck lp-studio)
+PKGS=(lp-vinyl lp-core lp-deck lp-studio)     # folders; lp-vinyl makes one package per pack
 
 # The environment wins over release.local, so an explicit LP_PACMAN_REPO on
 # the command line is never overridden into publishing to the real repo.
@@ -136,7 +136,7 @@ for p in "${PKGS[@]}"; do
         makepkg -df --nocheck
         rm -rf src pkg "$tarball"
     )
-    built+=("$dir/$(basename "$(ls "$dir/$p-$ver-$rel"-*.pkg.tar.zst)")")
+    built+=("$dir"/*-"$ver-$rel"-*.pkg.tar.zst)
 done
 rm -f "$tmp_tar"
 

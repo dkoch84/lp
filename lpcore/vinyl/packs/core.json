@@ -1,0 +1,14 @@
+{
+  "id": "core",
+  "name": "Color in Color",
+  "family": "core",
+  "default": false,
+  "order": 13,
+  "description": "A small puck pressed inside a larger one.",
+  "preview": [
+    "core-lagoon",
+    "core-planet",
+    "core-iris",
+    "core-ruby"
+  ]
+}

@@ -10,8 +10,8 @@ and swaps a ``current`` symlink, so anything stored next to the code would be
 lost on the first update. Two environment variables move those things out:
 
     LP_DATA_DIR    state files: .lp_state.json, .lp_launch.json, .lastfm_*
-    LP_CACHE_DIR   the rendered vinyl images (mandelbrot/, nebula/, munafo/)
-                   and the thumbnail cache
+    LP_CACHE_DIR   the rendered vinyl images (a folder per vinyl
+                   pack) and the thumbnail cache
 
 Both default to their in-checkout locations, so a plain ``python main.py``
 behaves exactly as before.

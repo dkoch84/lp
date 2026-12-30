@@ -1,0 +1,20 @@
+{
+  "name": "cloudy-moss",
+  "family": "cloudy",
+  "order": 103,
+  "seed": 14,
+  "params": {
+    "dye": [72, 78, 38],
+    "pellet": [34, 38, 32],
+    "core": 1.1,
+    "rim": 0.75,
+    "pellet_density": 1.0,
+    "clusters": 95,
+    "cluster_size": 8,
+    "core_radius": 0.7,
+    "rimward": 0.4,
+    "wake": 0.92,
+    "wake_length": 0.9,
+    "clear": [226, 232, 214, 0.4]
+  }
+}

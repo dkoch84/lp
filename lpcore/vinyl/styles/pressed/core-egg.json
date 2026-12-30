@@ -1,0 +1,13 @@
+{
+  "name": "core-egg",
+  "family": "core",
+  "order": 429,
+  "seed": 52,
+  "params": {
+    "middle": [250, 176, 16],
+    "outside": [250, 244, 228, 0.6],
+    "radius": 0.55,
+    "line": 0.2,
+    "wander": 0.3
+  }
+}

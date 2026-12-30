@@ -18,6 +18,7 @@ from lpcore.vinyl.settings import VinylSettings
 from lpcore.paths import data_file
 from lp.update import UpdateManager
 from lp.looks import Looks
+from lp.packs import PackManager
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -101,17 +102,18 @@ def main():
     # a git checkout reports itself unmanaged and the web UI hides the controls.
     updates = UpdateManager(config.get('updates', {}), player)
     updates.start()
+    packs = PackManager(updates.updater, updates.managed, looks, state)
 
     if args.no_display:
         app = create_app(player, library, static_dir, scrobbler, state=state,
-                         settings=settings, updates=updates, looks=looks,
+                         settings=settings, updates=updates, looks=looks, packs=packs,
                          audio_labels=config.get('audio_labels'))
         uvicorn.run(app, host=host, port=port, log_level="info")
     else:
         from lp.display import Display
         display = Display(config, player, port, settings=settings)
         app = create_app(player, library, static_dir, scrobbler, display, state,
-                         settings=settings, updates=updates, looks=looks,
+                         settings=settings, updates=updates, looks=looks, packs=packs,
                          audio_labels=config.get('audio_labels'))
         api_thread = threading.Thread(
             target=uvicorn.run,

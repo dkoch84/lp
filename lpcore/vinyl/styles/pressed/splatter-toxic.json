@@ -1,0 +1,15 @@
+{
+  "name": "splatter-toxic",
+  "family": "splatter",
+  "order": 215,
+  "seed": 34,
+  "params": {
+    "vinyl": [20, 22, 20],
+    "drops": 190,
+    "drop_colors": [
+      [120, 232, 30],
+      [236, 238, 60]
+    ],
+    "tail_grain": 0.8
+  }
+}

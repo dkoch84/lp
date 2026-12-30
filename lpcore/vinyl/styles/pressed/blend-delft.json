@@ -1,0 +1,11 @@
+{
+  "name": "blend-delft",
+  "family": "blend",
+  "order": 320,
+  "seed": 41,
+  "params": {
+    "middle": [6, 28, 84],
+    "ring": [222, 234, 244, 0.45],
+    "outside": [10, 78, 158]
+  }
+}

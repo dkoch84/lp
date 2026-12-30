@@ -1,0 +1,18 @@
+{
+  "name": "cloudy-emerald",
+  "family": "cloudy",
+  "order": 105,
+  "seed": 16,
+  "params": {
+    "dye": [14, 104, 44],
+    "clear": [232, 242, 176, 1],
+    "core": 1.0,
+    "rim": 0.85,
+    "clusters": 70,
+    "mist": 1.2,
+    "wake": 0.62,
+    "pellet_density": 0.7,
+    "wake_width": 1.5,
+    "rimward": 0.35
+  }
+}

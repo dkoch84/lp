@@ -1,0 +1,16 @@
+{
+  "name": "split-tide",
+  "family": "split",
+  "order": 540,
+  "seed": 65,
+  "params": {
+    "colors": [
+      [72, 220, 238],
+      [10, 96, 250],
+      [72, 220, 238]
+    ],
+    "stripe": 0.2,
+    "turn": -0.13,
+    "twist": 0.5
+  }
+}

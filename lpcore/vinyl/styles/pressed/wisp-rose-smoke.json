@@ -1,0 +1,15 @@
+{
+  "name": "wisp-rose-smoke",
+  "family": "wisp",
+  "order": 649,
+  "seed": 82,
+  "params": {
+    "ink": [24, 22, 26],
+    "vinyl": [222, 212, 210, 0.4],
+    "second": [214, 30, 100],
+    "tint": 0.8,
+    "veils": 0.4,
+    "threads": 0.7,
+    "knots": 0.5
+  }
+}

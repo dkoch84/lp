@@ -1,0 +1,14 @@
+{
+  "id": "blend",
+  "name": "A-Side B-Side",
+  "family": "blend",
+  "default": false,
+  "order": 12,
+  "description": "Stacked colours that tear into each other.",
+  "preview": [
+    "blend-delft",
+    "blend-ember",
+    "blend-bruise",
+    "blend-sunrise"
+  ]
+}

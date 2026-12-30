@@ -1,0 +1,14 @@
+{
+  "id": "mandelbrot",
+  "name": "Mandelbrot",
+  "family": "mandelbrot",
+  "default": false,
+  "order": 5,
+  "description": "Seven spots on the Mandelbrot set, each in twelve colour schemes.",
+  "preview": [
+    "seahorse-purple",
+    "filament-emerald",
+    "elephant-fire",
+    "spiral-ocean"
+  ]
+}

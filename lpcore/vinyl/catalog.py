@@ -119,7 +119,7 @@ VINYL_GROOVE_COLORS = {
 }
 
 # Clear vinyl's groove haze, as rgba (additive).
-CLEAR_GROOVE_COLOR = (255, 255, 255, 55)
+CLEAR_GROOVE_COLOR = (255, 255, 255, 14)
 
 # Mandelbrot color schemes: (interior, r_params, g_params, b_params)
 # Each channel: (base, amplitude, frequency, phase)
@@ -176,6 +176,9 @@ MUNAFO_GROOVE_COLORS = {
     'deep7_v1': (0, 0, 0, 28),   # magenta/coral mid — dark
 }
 
+# Groove haze of the pressed-vinyl styles, as rgba.
+PRESSED_GROOVE_COLOR = (0, 0, 0, 18)
+
 # Style weights
 STYLE_DISTRIBUTION = [
     ('black', 15),
@@ -183,6 +186,7 @@ STYLE_DISTRIBUTION = [
     ('mandelbrot', 22),
     ('nebula', 22),
     ('munafo', 10),
+    ('pressed', 22),
     ('pattern', 8),    # picture-disc with a fractal as the full disc body
     ('clear', 6),
     ('picture', 5),

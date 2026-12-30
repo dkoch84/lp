@@ -1,0 +1,14 @@
+{
+  "name": "blend-sunrise",
+  "family": "blend",
+  "order": 324,
+  "seed": 45,
+  "params": {
+    "middle": [248, 206, 40],
+    "ring": [244, 96, 54],
+    "outside": [150, 24, 96],
+    "radius": 0.44,
+    "soft": 0.25,
+    "ring_edge": 0.78
+  }
+}

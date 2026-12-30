@@ -1,0 +1,13 @@
+{
+  "name": "core-eclipse",
+  "family": "core",
+  "order": 430,
+  "seed": 53,
+  "params": {
+    "middle": [16, 16, 18],
+    "outside": [248, 196, 40],
+    "radius": 0.66,
+    "line": 0.1,
+    "soft": 0.02
+  }
+}

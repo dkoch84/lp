@@ -1,0 +1,15 @@
+{
+  "name": "splatter-sherbet",
+  "family": "splatter",
+  "order": 218,
+  "seed": 37,
+  "params": {
+    "vinyl": [255, 128, 78],
+    "drops": 170,
+    "drop_colors": [
+      [250, 240, 226],
+      [226, 36, 92]
+    ],
+    "tail_grain": 0.4
+  }
+}

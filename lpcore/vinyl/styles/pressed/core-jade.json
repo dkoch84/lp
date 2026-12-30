@@ -1,0 +1,16 @@
+{
+  "name": "core-jade",
+  "family": "core",
+  "order": 435,
+  "seed": 58,
+  "params": {
+    "middle": [8, 96, 70],
+    "outside": [190, 244, 220, 1],
+    "radius": 0.62,
+    "drops": 70,
+    "drop_colors": [
+      [240, 240, 230]
+    ],
+    "tail_grain": 0.7
+  }
+}

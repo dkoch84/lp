@@ -1,0 +1,13 @@
+{
+  "id": "munafo",
+  "name": "Deep Zoom",
+  "family": "munafo",
+  "default": true,
+  "order": 4,
+  "description": "Three Mandelbrot renders zoomed in further than the rest can go.",
+  "preview": [
+    "deep5_v1",
+    "deep6_v1",
+    "deep7_v1"
+  ]
+}

@@ -77,7 +77,7 @@ bar at the bottom either way: **Check now**, **Install now**, **After this
 album**.
 
 What an update does, in order: download the release tarball and only the
-vinyl-cache families whose images changed (the manifest carries per-image
+vinyl packs you have whose images changed (the manifest carries per-image
 hashes), verify every checksum, unpack beside the running release, run pip
 only if `requirements.txt` changed, flip `~/lp/current`, relaunch. The running
 release is never modified; a failed download leaves it in place. The previous
@@ -95,14 +95,21 @@ From a shell, the same machinery:
 ~/lp/venv/bin/python -m lp.update install --restart
 ```
 
-### 1.4 Where things live
+### 1.4 Vinyl packs
+
+A new install gets the default packs. Add or remove packs on the vinyl page of
+the web UI, under **Vinyl packs**; a pack is downloaded from the release that is
+installed. Updating from a release that predates packs keeps every style: remove
+what you do not use afterwards. The packs are listed in `docs/vinyl-styles.md`.
+
+### 1.5 Where things live
 
 ```
 ~/lp/releases/<tag>/   one folder per installed release (RELEASE names it)
 ~/lp/current           symlink to the one that runs
 ~/lp/venv/             shared virtualenv
-~/lp/cache/            rendered vinyl images (mandelbrot/, nebula/, munafo/), thumbnails
-~/lp/data/             state: favorites, remembered port, Last.fm session + queue
+~/lp/cache/            rendered vinyl images, a folder per pack, and thumbnails
+~/lp/data/             state: favorites, removed packs, remembered port, Last.fm session + queue
 ~/.config/lp/config.yml
 ~/.config/systemd/user/lp.service          (kiosk)
 ~/.local/share/applications/lp.desktop     (desktop)
@@ -111,7 +118,7 @@ From a shell, the same machinery:
 The service and desktop entry pass `LP_HOME`, `LP_CACHE_DIR` and `LP_DATA_DIR`
 so the app finds all of it; see `lpcore/paths.py`.
 
-### 1.5 Moving an old system-service install to this
+### 1.6 Moving an old system-service install to this
 
 Earlier kiosks ran a **system** unit (`/etc/systemd/system/lp.service`,
 `User=<user>`) from a git checkout in `~/lp`. Move to the user service so the
@@ -186,7 +193,7 @@ release install requires anyway.
 git tag crucible-and-ruin && git push origin crucible-and-ruin
 ```
 
-The `Release` workflow packs the committed vinyl images per family with the
+The `Release` workflow packs the committed vinyl images, one archive per vinyl pack, with the
 source tarball and a manifest, and attaches everything to the GitHub Release,
 creating one with generated notes if you have not yet. Edit the notes on
 GitHub afterwards. Add the release's title to `RELEASE_TITLES` in

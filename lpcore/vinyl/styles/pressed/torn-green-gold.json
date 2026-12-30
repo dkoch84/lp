@@ -1,0 +1,14 @@
+{
+  "name": "torn-green-gold",
+  "family": "torn",
+  "order": 705,
+  "seed": 52,
+  "params": {
+    "light": [24, 120, 78],
+    "dark": [14, 84, 56],
+    "smoke": [6, 34, 24],
+    "darkest": [4, 16, 12],
+    "second": [206, 164, 72],
+    "much": 0.42
+  }
+}

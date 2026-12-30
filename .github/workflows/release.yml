@@ -2,7 +2,7 @@
 #
 # What ships (built by lp/release.py, consumed by lp/update.py on every install):
 #   lp-<tag>.tar.gz                the source at the tag, RELEASE-stamped
-#   vinyl-cache-<family>.tar.gz    the committed lpcore/cache/<family> images
+#   vinyl-cache-<pack>.tar.gz      the committed lpcore/cache/<pack> images
 #   release-manifest.json          sha256 of everything, per image too
 #
 # Nothing is rendered here. The images in git are the ones that were looked

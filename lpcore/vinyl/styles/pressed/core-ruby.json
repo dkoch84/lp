@@ -1,0 +1,12 @@
+{
+  "name": "core-ruby",
+  "family": "core",
+  "order": 434,
+  "seed": 57,
+  "params": {
+    "middle": [180, 8, 24],
+    "outside": [255, 206, 214, 1],
+    "radius": 0.7,
+    "line": 0.5
+  }
+}
