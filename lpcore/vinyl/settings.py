@@ -12,7 +12,7 @@ renderer in the next step, after which validation consolidates here.
 from dataclasses import dataclass, asdict, field, fields
 
 from .catalog import (
-    DECOR_VALUES, GROOVE_TREATMENTS, LABEL_TEXT_FONTS, LABEL_TEXT_MODES, SCREEN_ARMS, SCREEN_BACKGROUNDS,
+    DECOR_VALUES, GROOVE_TREATMENTS, LABEL_RINGS, LABEL_TEXT_FONTS, LABEL_TEXT_MODES, SCREEN_ARMS, SCREEN_BACKGROUNDS,
     SCREEN_FONTS, SCREEN_LAYOUTS, VINYL_EFFECTS)
 
 # The kiosk's screen around the record: field name -> the ids it accepts.
@@ -30,6 +30,7 @@ class VinylSettings:
     style: str = 'black'              # product default: black vinyl,
     label: str = 'label-white'        # white label
     brightness: int = 100
+    label_ring: str = 'label'         # label | vinyl | none
     label_text: str = 'curved'        # none | curved | straight | blocky
     label_font: str = 'georgia'
     artist_color: str = 'auto'        # 'auto' | '#rrggbb'
@@ -82,6 +83,9 @@ class VinylSettings:
         if key == 'brightness':
             if not (isinstance(value, int) and 0 <= value <= 100):
                 raise ValueError(f"brightness must be 0–100, got {value!r}")
+        elif key == 'label_ring':
+            if value not in LABEL_RINGS:
+                raise ValueError(f"label_ring must be one of {list(LABEL_RINGS)}, got {value!r}")
         elif key == 'label_text':
             if value not in LABEL_TEXT_MODES:
                 raise ValueError(f"label_text must be one of {LABEL_TEXT_MODES}")

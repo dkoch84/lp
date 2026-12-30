@@ -6,6 +6,7 @@ image-provider renders artist/album art off-thread, ``ArtistsModel`` feeds the
 grid, and ``Controller`` exposes drill-down queries + playback + now-playing
 state to QML. lpcore/db/player/indexer are untouched.
 """
+import hashlib
 import os
 import shutil
 import subprocess
@@ -170,6 +171,20 @@ class VinylPreviewProvider(QQuickImageProvider):
             "lp-deck", "vinyl-previews")
         os.makedirs(self._cache_dir, exist_ok=True)
 
+    @staticmethod
+    def _drawn_from(style, label):
+        """Changes with anything a swatch is drawn from: the renderer, and the
+        images of its style and label. Part of its file name, so a swatch from
+        before an update is not shown after it."""
+        from lpcore.vinyl import catalog, glass, packs, render, ring
+        paths = [m.__file__ for m in (catalog, glass, render, ring)]
+        for name in (style.removeprefix("pattern-"), label):
+            found = packs.find(name)
+            if found:
+                paths.append(packs.image_path(*found))
+        stats = [(s.st_mtime_ns, s.st_size) for s in map(os.stat, filter(os.path.exists, paths))]
+        return hashlib.sha256(repr(stats).encode()).hexdigest()[:10]
+
     def _cover(self, album_id):
         if not self._db_path or album_id < 0:
             return None
@@ -192,7 +207,7 @@ class VinylPreviewProvider(QQuickImageProvider):
             except ValueError:
                 art = None
         tag = f"_album{album}" if art else ""
-        safe = f"{style}_{label}{tag}_{edge}".replace("/", "_")
+        safe = f"{style}_{label}{tag}_{edge}_{self._drawn_from(style, label)}".replace("/", "_")
         cache_path = os.path.join(self._cache_dir, safe + ".png")
         fresh = os.path.exists(cache_path) and (
             not art or os.path.getmtime(cache_path) >= os.path.getmtime(art))
@@ -1011,7 +1026,7 @@ class Controller(QObject):
 
     @staticmethod
     def _label_text_state(s):
-        return {"mode": s.label_text, "font": s.label_font,
+        return {"ring": s.label_ring, "mode": s.label_text, "font": s.label_font,
                 "artist_color": s.artist_color, "album_color": s.album_color,
                 "decor1": s.decor1, "decor1_color": s.decor1_color,
                 "decor2": s.decor2, "decor2_color": s.decor2_color}
@@ -1049,7 +1064,7 @@ class Controller(QObject):
     def labelTextOptions(self):
         """What the label-text controls offer: the text layouts, the fonts this
         machine can draw, and the critters for the two decor slots."""
-        from lpcore.vinyl.catalog import DECOR_EMOJI, LABEL_TEXT_MODES
+        from lpcore.vinyl.catalog import DECOR_EMOJI, LABEL_RINGS, LABEL_TEXT_MODES
         from lpcore.vinyl.render import available_label_fonts
         names = {"none": "Off", "curved": "Curved", "straight": "Straight",
                  "blocky": "Blocky"}
@@ -1057,6 +1072,7 @@ class Controller(QObject):
                  "dejavusansmono": "DejaVu Sans Mono", "bebasneue": "Bebas Neue",
                  "notoserif": "Noto Serif", "notosans": "Noto Sans"}
         return {
+            "rings": [{"value": k, "label": v} for k, v in LABEL_RINGS.items()],
             "modes": [{"value": m, "label": names.get(m, m.title())}
                       for m in LABEL_TEXT_MODES],
             "fonts": [{"value": f, "label": fonts.get(f, f.title())}
@@ -1069,7 +1085,7 @@ class Controller(QObject):
     def setVinylLabelText(self, scope, changes):
         """Write label-text settings (keys as in `currentVinyl().labelText`) at
         scope, keeping every other setting there."""
-        keys = {"mode": "label_text", "font": "label_font"}
+        keys = {"ring": "label_ring", "mode": "label_text", "font": "label_font"}
         allowed = {"artist_color", "album_color", "decor1", "decor1_color",
                    "decor2", "decor2_color"}
         mapped = {keys.get(k, k): v for k, v in changes.items()
@@ -1412,7 +1428,7 @@ class Controller(QObject):
             db.resolve_vinyl_settings(self.con, album_id=album_id, artist_id=row["artist_id"]))
         cmd = [sys.executable, "-m", "lp.video", row["path"], out,
                "--style", settings.style, "--label", settings.label,
-               "--label-text", settings.label_text, "--grooves", settings.grooves]
+               "--label-ring", settings.label_ring, "--label-text", settings.label_text, "--grooves", settings.grooves]
         if settings.effects:
             cmd += ["--effects", ",".join(settings.effects)]
         name = f"{row['artist']} - {row['name']}"

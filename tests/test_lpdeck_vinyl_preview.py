@@ -82,8 +82,18 @@ def test_provider_caches_album_swatches_per_album(app, provider):
     p, album, cache = provider
     _request(p, f'picture~art~{album}')
     names = os.listdir(cache)
-    assert f'picture_art_album{album}_{EDGE}.png' in names
+    assert [n for n in names if n.startswith(f'picture_art_album{album}_{EDGE}_')]
     assert _bits(_request(p, f'picture~art~{album}')) == _bits(_request(p, f'picture~art~{album}'))
+
+
+def test_a_swatch_is_redrawn_when_what_it_is_drawn_from_changes(app, provider, monkeypatch):
+    p, _album, cache = provider
+    _request(p, 'nebula-emerald-marble~label-white')
+    _request(p, 'nebula-emerald-marble~label-white')
+    assert len(os.listdir(cache)) == 1
+    monkeypatch.setattr(type(p), '_drawn_from', staticmethod(lambda style, label: 'after-an-update'))
+    _request(p, 'nebula-emerald-marble~label-white')
+    assert len(os.listdir(cache)) == 2
 
 
 def test_unknown_album_falls_back_to_the_plain_swatch(app, provider):

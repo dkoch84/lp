@@ -358,7 +358,7 @@
       padding: 0 0 0 8px; text-decoration: underline;
     }
     /* Screen: layout, background and font around the record */
-    #screen-root h3 { font-size: 0.8rem; font-weight: 500; color: #888; margin: 16px 0 8px; }
+    #screen-root h3, .slider-section h3 { font-size: 0.8rem; font-weight: 500; color: #888; margin: 16px 0 8px; }
     .sc-row { display: flex; gap: 10px; overflow-x: auto; margin: 0 -3px; padding: 3px 3px 6px; scrollbar-width: thin; }
     .sc-card {
       flex: 0 0 auto; background: none; border: none; padding: 0; color: #aaa;
@@ -563,6 +563,7 @@
     // leaves those old year-long entries behind. Bump it only if that happens again.
     function previewUrl(id) {
       let s = id.startsWith('pattern-') ? id.slice('pattern-'.length) : id;
+      if (s === 'black' || s === 'clear') return `/api/vinyl/preview/${s}?r=2`;
       for (const pfx of KINDS.map(k => k + '-')) {
         if (s.startsWith(pfx)) return `/api/vinyl/preview/${s.slice(pfx.length)}?r=2`;
       }
@@ -1205,8 +1206,26 @@
       const section = document.createElement('div');
       section.className = 'slider-section';
       const h2 = document.createElement('h2');
-      h2.textContent = 'Label Text';
+      h2.textContent = 'Label';
       section.appendChild(h2);
+
+      // The band of paper between the label and the grooves
+      const ring = document.createElement('div');
+      ring.className = 'lt-modes'; ring.id = 'label-ring';
+      for (const r of data.rings) {
+        const b = document.createElement('button');
+        b.className = 'lt-btn' + (r.id === data.ring ? ' active' : '');
+        b.textContent = r.label;
+        b.addEventListener('click', async () => {
+          await setLT({ ring: r.id });
+          ring.querySelectorAll('.lt-btn').forEach(x => x.classList.toggle('active', x === b));
+        });
+        ring.appendChild(b);
+      }
+      const sub = (text) => { const h = document.createElement('h3'); h.textContent = text; section.appendChild(h); };
+      sub('Outer ring');
+      section.appendChild(ring);
+      sub('Text');
 
       // Text mode
       const modes = document.createElement('div');

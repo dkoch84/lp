@@ -11,6 +11,9 @@ read from instead of rebuilding lists.
 # Label text rendering modes.
 LABEL_TEXT_MODES = ['none', 'curved', 'straight', 'blocky']
 
+# Where the label's outer ring takes its colour from, see ring.py.
+LABEL_RINGS = {'label': 'From the label', 'vinyl': 'From the vinyl', 'none': 'No ring'}
+
 # Fonts available for the curved/straight/blocky label text.
 LABEL_TEXT_FONTS = ['georgia', 'dejavuserif', 'dejavusans', 'dejavusansmono',
                     'oswald', 'bebasneue', 'notoserif', 'notosans', 'ubuntu',
@@ -54,7 +57,9 @@ OUTER_GROOVE = 0.92
 
 INNER_GROOVE = 0.35
 
+# The artwork or colour of the label, and how far the ring round it reaches.
 LABEL_RADIUS = 0.30
+RING_RADIUS = 0.35
 
 # Black vinyl body colour.
 VINYL_BLACK = (40, 40, 40)

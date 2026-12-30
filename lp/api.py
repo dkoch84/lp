@@ -1,4 +1,6 @@
 import functools
+import hashlib
+import io
 import mimetypes
 import os
 import threading
@@ -12,7 +14,7 @@ from pydantic import BaseModel
 from lpcore.vinyl import cache, packs as vinyl_packs
 from lpcore.vinyl.settings import VinylSettings
 from lpcore.vinyl.catalog import (
-    DECOR_EMOJI, LABEL_TEXT_MODES, SCREEN_ARMS, SCREEN_BACKGROUNDS, SCREEN_FONTS, SCREEN_LAYOUTS)
+    DECOR_EMOJI, LABEL_RINGS, LABEL_TEXT_MODES, SCREEN_ARMS, SCREEN_BACKGROUNDS, SCREEN_FONTS, SCREEN_LAYOUTS)
 from lp import arms, scene
 from lp.queue import AlbumQueue
 from lp.looks import Looks
@@ -72,8 +74,21 @@ class ScreenRequest(BaseModel):
     scope: str = 'global'
 
 
+@functools.lru_cache(maxsize=2)
+def _blank_preview(style):
+    """(png, etag) of a black or clear record for the style list."""
+    import pygame
+
+    from lpcore.vinyl.render import VinylRenderer
+    disc = pygame.transform.smoothscale(VinylRenderer(VinylSettings()).build_blank(style, 400), (400, 400))
+    out = io.BytesIO()
+    pygame.image.save(disc, out, 'preview.png')
+    return out.getvalue(), hashlib.sha256(out.getvalue()).hexdigest()[:16]
+
+
 class LabelTextRequest(BaseModel):
     scope: str = 'global'
+    ring: str = None
     mode: str = None
     font: str = None
     artist_color: str = None
@@ -532,12 +547,22 @@ def create_app(player, library, static_dir, scrobbler=None, display=None,
         # image for a year. Instead it revalidates every time, and an unchanged
         # image costs a 304 with no body. The ETag follows the file's mtime and
         # size, which change whenever an update or prerender replaces it.
+        def _fresh(etag):
+            headers = {'Cache-Control': 'no-cache', 'ETag': f'"{etag}"'}
+            return headers, request.headers.get('if-none-match') == headers['ETag']
+
         def _serve(path):
             st = os.stat(path)
-            headers = {'Cache-Control': 'no-cache', 'ETag': f'"{st.st_mtime_ns:x}-{st.st_size:x}"'}
-            if request.headers.get('if-none-match') == headers['ETag']:
+            headers, unchanged = _fresh(f'{st.st_mtime_ns:x}-{st.st_size:x}')
+            if unchanged:
                 return Response(status_code=304, headers=headers)
             return FileResponse(path, media_type='image/png', headers=headers)
+
+        if style in ('black', 'clear'):         # drawn, not a file
+            png, etag = _blank_preview(style)
+            headers, unchanged = _fresh(etag)
+            return Response(status_code=304, headers=headers) if unchanged else Response(
+                png, media_type='image/png', headers=headers)
 
         # Julia previews come in as "julia-dendrite" etc — strip the prefix.
         if style.startswith('julia-'):
@@ -586,7 +611,7 @@ def create_app(player, library, static_dir, scrobbler=None, display=None,
 
     def _label_text_state():
         s = settings
-        return {"mode": s.label_text, "font": s.label_font,
+        return {"ring": s.label_ring, "mode": s.label_text, "font": s.label_font,
                 "artist_color": s.artist_color,
                 "album_color": s.album_color,
                 "decor1": s.decor1, "decor1_color": s.decor1_color,
@@ -600,7 +625,7 @@ def create_app(player, library, static_dir, scrobbler=None, display=None,
     def set_label_text(req: LabelTextRequest):
         # VinylSettings.update validates modes, fonts, colors, and decor centrally.
         _edit(req.scope,
-              label_text=req.mode, label_font=req.font,
+              label_ring=req.ring, label_text=req.mode, label_font=req.font,
               artist_color=req.artist_color, album_color=req.album_color,
               decor1=req.decor1, decor1_color=req.decor1_color,
               decor2=req.decor2, decor2_color=req.decor2_color)
@@ -609,7 +634,8 @@ def create_app(player, library, static_dir, scrobbler=None, display=None,
     @app.get("/api/settings/label-text/options")
     def get_label_text_options():
         from lpcore.vinyl.render import available_label_fonts
-        return {"modes": LABEL_TEXT_MODES, "fonts": available_label_fonts(),
+        return {"rings": [{"id": k, "label": v} for k, v in LABEL_RINGS.items()],
+                "modes": LABEL_TEXT_MODES, "fonts": available_label_fonts(),
                 "decors": ['none', 'random'] + list(DECOR_EMOJI),
                 **_label_text_state()}
 

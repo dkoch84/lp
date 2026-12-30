@@ -13,9 +13,10 @@ import pygame.gfxdraw
 from lpcore.vinyl.settings import VinylSettings
 from lpcore.vinyl.catalog import (
     AUTO_DARK_BODY_GROOVE, AUTO_LIGHT_BODY_GROOVE, CLEAR_GROOVE_COLOR, DARK_BG, DECOR_EMOJI,
-    GROOVE_AUTO_LUMA_SPLIT, GROOVE_SHADOW, GROOVE_SHINE, INNER_GROOVE, LABEL_COLORS, LABEL_RADIUS, MUNAFO_GROOVE_COLORS, OUTER_GROOVE, PRESSED_GROOVE_COLOR, VINYL_BLACK, VINYL_COLORS, VINYL_GROOVE_COLORS, VINYL_LABEL, VINYL_LABEL_DARK)
+    GROOVE_AUTO_LUMA_SPLIT, GROOVE_SHADOW, GROOVE_SHINE, INNER_GROOVE, LABEL_COLORS, LABEL_RADIUS, MUNAFO_GROOVE_COLORS, OUTER_GROOVE, PRESSED_GROOVE_COLOR, RING_RADIUS, VINYL_BLACK, VINYL_COLORS, VINYL_GROOVE_COLORS, VINYL_LABEL, VINYL_LABEL_DARK)
 from lpcore.vinyl import packs
 from lpcore.vinyl.glass import clear_body, light_fans
+from lpcore.vinyl.ring import ring_color
 from lpcore.vinyl.cache import JULIA_CACHE_DIR
 from lpcore.vinyl.effects import apply_effects
 from lpcore.vinyl.fractals import (
@@ -423,6 +424,9 @@ class VinylRenderer:
                 pygame.draw.circle(surf, VINYL_LABEL, center, label_r)
                 label_accent = VINYL_LABEL_DARK
 
+            if self.settings.label_ring != 'none':
+                self._draw_label_ring(surf, size, label_r)
+
             p = self.settings
             vertical = text_mode in ('straight', 'blocky')
             # Don't scribble fake chickenscratch over an image label; real text
@@ -453,6 +457,56 @@ class VinylRenderer:
             pygame.draw.circle(dim, (0, 0, 0, alpha), center, size)
             surf.blit(dim, (0, 0))
 
+        return surf
+
+    def _paper_radius(self):
+        """How far the label reaches, with its ring, as a fraction of the record."""
+        return LABEL_RADIUS if self.settings.label_ring == 'none' else RING_RADIUS
+
+    def _draw_label_ring(self, surf, size, label_r):
+        """Fill the band between the label and the grooves with a colour taken
+        from one of them."""
+        box = pygame.Rect(size - label_r, size - label_r, label_r * 2, label_r * 2)
+        label = surf.subsurface(box).copy()
+        mask = pygame.Surface(box.size, pygame.SRCALPHA)
+        pygame.draw.circle(mask, (255, 255, 255, 255), (label_r, label_r), label_r)
+        label.blit(mask, (0, 0), special_flags=pygame.BLEND_RGBA_MULT)
+
+        # Both sides as they show on a dark screen, small enough to be quick.
+        n = 160
+        small = pygame.Surface((n, n))
+        small.fill(DARK_BG)
+        small.blit(pygame.transform.smoothscale(surf, (n, n)), (0, 0))
+        pixels = pygame.surfarray.array3d(small)
+        x, y = np.mgrid[0:n, 0:n] + 0.5 - n / 2
+        r = np.hypot(x, y) / (n / 2)
+        inside = pixels[r < LABEL_RADIUS - 0.02]
+        outside = pixels[(r > INNER_GROOVE + 0.02) & (r < OUTER_GROOVE)]
+        color = ring_color(outside if self.settings.label_ring == 'vinyl' else inside, inside, outside)
+
+        pygame.draw.circle(surf, color, (size, size), round(size * RING_RADIUS))
+        surf.blit(label, box)
+
+    def build_blank(self, style, size):
+        """A still picture of a record with no label: what the style lists show
+        for a style that has no image of its own."""
+        d = size * 2
+        surf = pygame.Surface((d, d), pygame.SRCALPHA)
+        if style == 'clear':
+            self._draw_clear_vinyl(surf, size, (size, size))
+        else:
+            self._draw_black_vinyl(surf, size, (size, size))
+        kind = {'type': style}
+        grooves, blend = self.build_grooves_overlay(size, kind, [0, 1, 2, 3, 4], 5)
+        if blend == 'add':          # weighted by its alpha, as the display adds it
+            light = pygame.Surface((d, d))
+            light.blit(grooves, (0, 0))
+            surf.blit(light, (0, 0), special_flags=pygame.BLEND_RGB_ADD)
+        else:
+            surf.blit(grooves, (0, 0))
+        # Lit like a picture disc: right across, with no label to stay off.
+        surf.blit(self.build_shine_overlay(size, {'type': 'pattern', 'sub': kind}), (0, 0))
+        pygame.draw.circle(surf, DARK_BG, (size, size), int(size * 0.04))
         return surf
 
     def build_grooves_overlay(self, size, style, boundaries, album_dur):
@@ -582,7 +636,7 @@ class VinylRenderer:
         kind = style['sub']['type'] if style_type == 'pattern' and style.get('sub') else style_type
         if kind in self._FANS_BY_TYPE:
             return light_fans(size, self._FANS_BY_TYPE[kind] * self.settings.brightness / 100,
-                              label=style_type != 'pattern')
+                              label=0 if style_type == 'pattern' else self._paper_radius())
         p = {**self._SHINE_PARAMS, **self._SHINE_OVERRIDES_BY_TYPE.get(style_type, {})}
         gloss = self._GLOSS_BY_TYPE.get(style_type, 0.7)
         d = size * 2
@@ -607,7 +661,7 @@ class VinylRenderer:
         # Don't shine over the center label — it's paper, not glossy vinyl.
         # Picture / pattern discs have no label (body runs edge-to-edge).
         if (style or {}).get('type', 'black') not in ('picture', 'pattern'):
-            label_r = size * LABEL_RADIUS
+            label_r = size * self._paper_radius()
             outside_label = np.clip(r - label_r + 0.5, 0.0, 1.0)
             alpha_frac = alpha_frac * outside_label
 

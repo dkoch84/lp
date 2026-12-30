@@ -2955,6 +2955,15 @@ ApplicationWindow {
                             }
                         }
                     }
+                    RowLayout {
+                        spacing: 12
+                        Label { text: "Outer ring"; color: theme.textDim; font.pixelSize: 13 }
+                        Segmented {
+                            options: controller.labelTextOptions.rings
+                            current: win.vLabelText.ring || "label"
+                            onPicked: (value) => win.setLabelText("ring", value)
+                        }
+                    }
                     Rectangle { Layout.fillWidth: true; implicitHeight: 1
                                 color: theme.line; Layout.topMargin: 8 }
                     Label {

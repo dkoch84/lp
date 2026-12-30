@@ -199,7 +199,7 @@ def main():
         SAMPLE_ARTIST, SAMPLE_ALBUM = 'KARMANDAKAH', 'DIAMOND MORNING'
         bkey = (cur_style, settings.label, record_size,
                 settings.brightness, seed,
-                settings.label_text, settings.label_font,
+                settings.label_ring, settings.label_text, settings.label_font,
                 settings.artist_color, settings.album_color,
                 settings.decor1, settings.decor1_color,
                 settings.decor2, settings.decor2_color)
@@ -224,7 +224,7 @@ def main():
                 grooves_tex = None
 
         # Fixed specular shine (depends only on style type / brightness / size).
-        skey = (style.get('type'), (style.get('sub') or {}).get('type'), settings.brightness, record_size)
+        skey = (style.get('type'), (style.get('sub') or {}).get('type'), settings.brightness, settings.label_ring, record_size)
         if skey != shine_key:
             shine_key = skey
             try:

@@ -72,9 +72,9 @@ def clear_body(size):
     return _surface(rgb, total * np.clip((1 - r) * size + 0.5, 0, 1))
 
 
-def light_fans(size, strength=1.0, label=True):
-    """The light on the record, to draw over it without turning. ``label`` keeps
-    it off the middle, which is paper."""
+def light_fans(size, strength=1.0, label=LABEL_RADIUS):
+    """The light on the record, to draw over it without turning. ``label`` is
+    the radius of the middle it stays off, which is paper; 0 for none."""
     dx, dy, r, a = _polar(size)
     music, lines = _music(r), _grooves(r, 8, 2048)
     out = np.zeros(r.shape + (3,), np.float32)
@@ -96,6 +96,6 @@ def light_fans(size, strength=1.0, label=True):
     out += rim[..., None]
     out *= (strength * np.clip((1 - r) * size + 0.5, 0, 1))[..., None]
     if label:
-        out *= np.clip((r - LABEL_RADIUS) * size + 0.5, 0, 1)[..., None]
+        out *= np.clip((r - label) * size + 0.5, 0, 1)[..., None]
     alpha = np.clip(out.max(-1), 0, 1)
     return _surface(out / np.maximum(out.max(-1), 1e-4)[..., None] * 255, alpha)

@@ -115,6 +115,8 @@ def add_look_arguments(ap):
                     help='vinyl style id, as the web picker sends (e.g. nebula-marble)')
     ap.add_argument('--label', default=VinylSettings.label,
                     help='label id (e.g. art, label-white, color-cyan)')
+    ap.add_argument('--label-ring', default=VinylSettings.label_ring,
+                    help="where the label's outer ring takes its colour from: label, vinyl or none")
     ap.add_argument('--label-text', default=VinylSettings.label_text,
                     help='artist and album on the label: none, curved, straight or blocky')
     ap.add_argument('--label-font', default=VinylSettings.label_font,
@@ -145,6 +147,7 @@ def add_look_arguments(ap):
 def settings_from_args(args):
     return VinylSettings(style=args.style, label=args.label,
                          label_text=args.label_text).update(
+        label_ring=args.label_ring,
         effects=[e for e in args.effects.split(',') if e], grooves=args.grooves,
         frame_color=args.frame_color, panel_color=args.panel_color,
         layout=args.layout, background=args.background, font=args.font,

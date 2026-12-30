@@ -36,6 +36,7 @@ lp-deck on Arch gets packs as packages, `lp-vinyl-<pack>`. A git checkout always
 
 - Album art, one of 10 plain colours, or any style from a pack.
 - Artist and album on the label: none, curved, straight or blocky, with your own font and colours.
+- The label's outer ring, up to the grooves, takes a colour that goes with the label or with the vinyl: the hue across from its main one, or a second hue it really has. Grey stays grey. It can be turned off.
 
 ## On top of any style
 

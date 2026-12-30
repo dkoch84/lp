@@ -738,7 +738,7 @@ class Display:
         # Body: supersampled texture, GPU downscales 2:1 during draw.
         body_key = (album_path, packs.revision(), self.settings.style, self.settings.label,
                     self.settings.brightness, record_size, 'body',
-                    self.settings.label_text, self.settings.label_font,
+                    self.settings.label_ring, self.settings.label_text, self.settings.label_font,
                     self.settings.artist_color, self.settings.album_color,
                     self.settings.decor1, self.settings.decor1_color,
                     self.settings.decor2, self.settings.decor2_color,
@@ -765,7 +765,8 @@ class Display:
 
         # Specular shine: built per (style type, brightness, size) — independent
         # of rotation and album, since it's the fixed room-light reflection.
-        shine_key = (style.get('type'), (style.get('sub') or {}).get('type'), self.settings.brightness, record_size)
+        shine_key = (style.get('type'), (style.get('sub') or {}).get('type'), self.settings.brightness,
+                     self.settings.label_ring, record_size)
         if shine_key != self._shine_texture_key:
             self._shine_texture_key = shine_key
             shine_surf = self.vinyl.build_shine_overlay(record_size, style)

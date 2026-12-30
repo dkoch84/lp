@@ -6,6 +6,15 @@ Stop changing tracks, stop switching playlists, stop making playlists. Good band
 
 Install, setup and everything else: [docs](docs/README.md).
 
+## Little Things
+
+![Bush, Sixteen Stone, with Little Things playing on bone and black marble](screenshots/little-things.gif)
+
+- **Label ring**: labels reach the grooves now, like real ones. The ring takes a colour that goes with the label, or with the vinyl. Or turn it off.
+- **Black and clear** show what they look like in the list.
+
+![The ring with its colour from the label, and from the vinyl](screenshots/label-rings.jpg)
+
 ## Wax Packs
 
 ![Eight styles from each of the seven new vinyl packs](screenshots/vinyl-packs.jpg)
