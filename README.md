@@ -6,6 +6,18 @@ Stop changing tracks, stop switching playlists, stop making playlists. Good band
 
 Install, setup and everything else: [docs](docs/README.md).
 
+## Wax Packs
+
+![Eight styles from each of the seven new vinyl packs](screenshots/vinyl-packs.jpg)
+
+Vinyl styles come in packs now. Install the ones you want on the vinyl page, remove the ones you don't. Updates keep your choice.
+
+- **Seven new packs, 68 styles**, after what pressing plants make: Cloudy Effect, Splatter, A-Side B-Side, Color in Color, Split, Smoke and Galaxy, and Two-Color Marbles.
+- **Clear vinyl** you can see through. The light on its grooves stays put while the record turns.
+- **New installs** start with Marbles, Nebula, Clouds and Deep Zoom. [All the packs](docs/vinyl-styles.md)
+
+<img src="screenshots/web-vinyl-packs.png" width="320" alt="Installing vinyl packs from the phone">
+
 ## The Complexity of Light
 
 ![Children of Nova, The Complexity of Light, with the groove light](screenshots/complexity-of-light.gif)
